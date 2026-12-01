@@ -528,8 +528,6 @@ internal fun BattlerCard(
                     mon.types.filter { it.isNotEmpty() }.distinct().forEach { TypeBadge(it) }
                     Spacer(Modifier.width(u * 2))
                     Stat(tr("Lv"), "${mon.level}", small)
-                    Spacer(Modifier.weight(1f))
-                    ThreatPill(mon, threats)
                 }
             }
             SummaryBar(tr("HP"), "${mon.hp}/${mon.maxHp}", mon.hp, mon.maxHp, AppColors.hpColor(mon.hp, mon.maxHp), small)
@@ -800,7 +798,6 @@ private fun FoeDetailsColumn(
                         }
                     }
                     if (matchups && groups.isNotEmpty()) Column {
-                        HeadCell(tr("{0} IS", foe.name), c, small)
                         groups.forEachIndexed { g, (label, list) ->
                             Box(Modifier.fillMaxWidth().cell(if (g % 2 == 0) c.a else c.b, c.line, u, top = false, bottom = g == groups.lastIndex)
                                 .padding(horizontal = u * 4, vertical = u * 3)) {
@@ -831,7 +828,6 @@ private fun FoeDetailsColumn(
                     val u = m.u
                     // Blocks of connected cells, each under a heading cell: what it's weak to, its stats, its moves.
                     if (matchups) Column {
-                        HeadCell(tr("{0} IS", foe.name), c, small)
                         if (groups.isEmpty()) Box(Modifier.fillMaxWidth().cell(c.a, c.line, u, top = false, bottom = true).padding(u * 4)) {
                             GbaText(tr("NO MATCHUP DATA"), OptionColors.muted, OptionColors.mutedShadow, small)
                         }
@@ -860,7 +856,6 @@ private fun FoeDetailsColumn(
                     return@forEachIndexed
                 }
                 if (matchups) {
-                    GbaText(tr("{0} IS", foe.name), OptionColors.value, OptionColors.valueShadow, small)
                     if (groups.isEmpty()) GbaText(tr("NO MATCHUP DATA"), OptionColors.muted, OptionColors.mutedShadow, small)
                     groups.forEach { (label, list) -> MatchupGroup(label, list, small) }
                     Separator(m, Modifier.fillMaxWidth())
