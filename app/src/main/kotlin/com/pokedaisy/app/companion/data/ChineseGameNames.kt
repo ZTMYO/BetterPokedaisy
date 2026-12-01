@@ -101,7 +101,7 @@ private val abilityByName: Map<String, String> by lazy {
 }
 
 private val locationByName: Map<String, String> by lazy {
-    (chineseLocationNames.asList() + chineseLocationNamesExtra.asList()).mapNotNull { entry ->
+    (chineseLocationNames.asList() + chineseLocationNamesExtra.asList() + chineseLocationNamesSinnoh.asList()).mapNotNull { entry ->
         entryEn(entry)?.let { nameKey(it) to entryZh(entry)!! }
     }.toMap()
 }
@@ -242,17 +242,21 @@ internal fun chineseItemDescription(id: Int, romName: String): String? {
     if (zh.isEmpty()) return null
     if (!romName.readsAsText()) return zh
     if (romName.any { it in '\u3400'..'\u9fff' }) {
-        val zhName = chineseItemNames.getOrNull(id)?.substringBefore('|')?.let(::halfWidthAscii)?.trim().orEmpty()
+        val zhName = (chineseItemNamesGen4.getOrNull(id) ?: chineseItemNames.getOrNull(id))
+            ?.substringBefore('|')?.let(::halfWidthAscii)?.trim().orEmpty()
         return zh.takeIf { zhName.isNotEmpty() && romName.trim() == zhName }
     }
     if (en.isNotEmpty() && nameKey(en) != nameKey(romName)) return null
     return zh
 }
 
-/** An item's name in Chinese, verified against the ROM's own name; the ROM's name otherwise. */
+/** An item's name in Chinese, verified against the ROM's own name; the ROM's name otherwise. The Gen 4 table is
+ * tried too: its ids after the first twelve differ from Gen 3's, while both tables' English halves keep them apart. */
 fun displayItemName(id: Int, romName: String): String {
     if (L10n.language != AppLanguage.ZH_CN || id <= 0) return romName
-    return translated(chineseItemNames.getOrNull(id), romName) ?: romName
+    return translated(chineseItemNamesGen4.getOrNull(id), romName)
+        ?: translated(chineseItemNames.getOrNull(id), romName)
+        ?: romName
 }
 
 fun displayItemName(id: Int): String = displayItemName(id, gameItemName(id))
