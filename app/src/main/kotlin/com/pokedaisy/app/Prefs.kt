@@ -34,6 +34,11 @@ class Prefs(
         get() = p.getString("last_rom", null)
         set(v) = p.edit().putString("last_rom", v).apply()
 
+    /** LINK PLAY's last picked games (up to four, in slot order), restored on the next setup. */
+    var linkRoms: List<String>
+        get() = libraryList(p.getString("link_roms", null))
+        set(v) = p.edit().putString("link_roms", libraryList(v)).apply()
+
     /**
      * Play history, most-recent-first, capped at [RECENT_CAP] ROM paths —
      * backs the Library screen's "Recently Played" row. Deliberately kept

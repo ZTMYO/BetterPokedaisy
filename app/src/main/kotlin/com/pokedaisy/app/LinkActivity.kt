@@ -107,7 +107,14 @@ class LinkActivity : ComponentActivity() {
         prefs = Prefs(this)
         com.pokedaisy.app.companion.i18n.L10n.apply(prefs.appLanguage, null)
         input.setControls(GbaControls.load(controlsDir))
-        intent?.getStringExtra(EXTRA_ROM)?.let { File(it) }?.takeIf { it.isFile }?.let { slots.add(it) }
+        val fromLibrary = intent?.getStringExtra(EXTRA_ROM)?.let { File(it) }?.takeIf { it.isFile }
+        fromLibrary?.let { slots.add(it) }
+        // The last link's games come back: the pair (or up to four) without picking them again. Opened from a game's
+        // menu, that game plus its previous partner; opened on its own, the whole previous set.
+        val remembered = prefs.linkRoms.map(::File).filter { it.isFile }
+            .filter { f -> slots.none { it.absolutePath == f.absolutePath } }
+            .take(if (fromLibrary != null) 1 else LinkCore.MAX_GAMES)
+        remembered.forEach { if (slots.size < LinkCore.MAX_GAMES) slots.add(it) }
         thread { slots.forEach { label(it) } }
         setContent { AppTheme { com.pokedaisy.app.companion.ui.CompactTextOnSmallWindows { Root() } } }
     }
@@ -177,6 +184,7 @@ class LinkActivity : ComponentActivity() {
 
     private fun start() {
         if (slots.size < 2 || phase != Phase.SETUP) return
+        prefs.linkRoms = slots.map { it.absolutePath }
         phase = Phase.STARTING
         val picked = slots.toList()
         thread(name = "pokedaisy-link-open") {
@@ -425,6 +433,7 @@ class LinkActivity : ComponentActivity() {
                             slot < slots.size -> slots[slot] = f
                             else -> slots.add(f)
                         }
+                        prefs.linkRoms = slots.map { it.absolutePath }
                     },
                     onDismiss = { picking = null },
                 )

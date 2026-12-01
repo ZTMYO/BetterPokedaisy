@@ -1682,7 +1682,9 @@ object PokedexSource {
 
     /** [species]'s National Dex number on the running game (Hoenn ids aren't in national order); 0 = unknown. */
     fun nationalOf(species: Int): Int {
-        val t = activeTables ?: return 0
+        // Before the DEX tab has set its tables: the running game's own, so PARTY / HUD / battle names can still map
+        // a Hoenn species id to its national number (0 left every Hoenn name English).
+        val t = activeTables ?: activeNativeConfig?.pokedex ?: return 0
         return runCatching { nationalOf(t, species) }.getOrDefault(0)
     }
 
