@@ -564,10 +564,14 @@ fun decodeGen4PartyMon(
     val ivWord = u32(blocks, b + 0x10)
     val flags = u8(blocks, b + 0x18)
     // The nickname: block C's first 11 characters - the game's charmap (Gen 4), Gen 5's text codes (its shorter record).
+    // A Chinese fan translation of Japanese Platinum remaps the glyphs to codes the stock charmap reads as Hangul, so its
+    // nicknames are left unread (the party and boxes show the species' Chinese name instead).
     val c = block('C')
-    val nickname = if (size == GEN4_MON_SIZE) Gen4Text.name(blocks, c, NICKNAME_CHARS)
-        else buildString {
-            for (i in 0 until NICKNAME_CHARS) {
+    val readable = romGameCode != "CPUJ" || NdsArt.names?.language == 'J'
+    val nickname = if (size == GEN4_MON_SIZE) {
+        if (readable) Gen4Text.name(blocks, c, NICKNAME_CHARS) else ""
+    } else buildString {
+        for (i in 0 until NICKNAME_CHARS) {
                 val ch = u16(blocks, c + i * 2)
                 if (ch == 0xFFFF || ch == 0) break
                 append(Gen5Text.char(ch))

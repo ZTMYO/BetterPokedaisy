@@ -87,6 +87,44 @@ FieldSystem_CreateTask = 0x020509A9
 Journal_CreateEventUsedMove = 0x0202BE71
 Journal_SaveData = 0x0202B7C9
 
+# Japanese Platinum (CPUJ rev 0). The Chinese fan translation keeps this header and code: the companion reads it as
+# Japanese Platinum, whose text banks are numbered its own way (NdsArt's *_PLATINUM_JA). Every word below was matched
+# from the US cart by scripts/port_nds_fns.py (25/25), then checked against the running Chinese cart.
+[[port]]
+code = "CPUJ"
+rev = 0
+kind = "PLATINUM"
+base = "platinum"
+name = "Platinum (Japan)"
+title = "宝可梦 白金"
+sha1 = "abec6be68f587905efed86ae57ff67436aefaa10"
+cart = "口袋妖怪 白金.nds"
+sFieldSystem = 0x021BFBDC
+gBattleApplicationTemplate = 0x020E9A2C
+sSoundSystem = 0x021011F8
+sSeqPlayer = 0x021CA364
+sSaveDataPtr = 0x021BFB94
+FieldMap_Main = 0x021D0369
+PartyMenu_Init = 0x0207D989
+OptionsMenu_Init = 0x021D0181
+ScriptManager_Set = 0x0203E439
+FieldTask_GetEnv = 0x02050345
+ScriptContext_CreateAndStart = 0x0203E671
+ScriptContext_Jump = 0x0203E3D1
+StringTemplate_New = 0x0200B2A5
+String_Init = 0x02023385
+ScriptManager_GetMemberPtr = 0x0203EB1D
+FieldMoves_SetUsableMoves = 0x0206FFB1
+FieldMoves_CheckFly = 0x020701D9
+CheckFlyLocationUnlocked = 0x0203A4DD
+SaveData_GetParty = 0x02079B41
+Party_GetPokemonBySlotIndex = 0x020799D5
+FlyContext_New = 0x0206FED5
+FieldMoves_FlyTask = 0x0206FF09
+FieldSystem_CreateTask = 0x020501E5
+Journal_CreateEventUsedMove = 0x0202B9A9
+Journal_SaveData = 0x0202B309
+
 [[port]]
 code = "IPKE"
 rev = 10

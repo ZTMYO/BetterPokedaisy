@@ -322,7 +322,12 @@ object NdsArt {
         }
         if (platinum) {
             file(f, header, "/graphic/tmap_gra.narc")?.let { townMap(Narc(it), dir) }
-            dex(f, header, dir, if (renegade) DEX_RENEGADE else DEX_PLATINUM)
+            val dexFiles = when {
+                renegade -> DEX_RENEGADE
+                japanesePlatinum(code, rev) -> if (names?.language == 'J') DEX_PLATINUM_JA else DEX_PLATINUM_JA_EN
+                else -> DEX_PLATINUM
+            }
+            dex(f, header, dir, dexFiles)
         } else {
             file(f, header, "/a/1/4/4")?.let { pokegear(Narc(it), dir) }
             file(f, header, "/a/0/1/5")?.let { bagPockets(Narc(it), dir) }
@@ -1274,6 +1279,9 @@ object NdsArt {
      * places, types. */
     private class NameBanks(val msg: String, val species: Int, val moves: Int, val items: Int, val places: Int, val types: Int)
     private val NAMES_PLATINUM = NameBanks("/msgdata/pl_msg.narc", 412, 647, 392, 433, 624)
+    // Japanese Platinum's own numbering: 408 species, 390 moves, 636 items, 427 places, 616 types. A Chinese fan
+    // translation keeps the header but replaces the glyphs with codes outside the stock charmap ([readNames] falls back).
+    private val NAMES_PLATINUM_JA = NameBanks("/msgdata/pl_msg.narc", 408, 390, 636, 427, 616)
     private val NAMES_DIAMOND = NameBanks("/msgdata/msg.narc", 362, 588, 344, 382, 565)
     /** Diamond / Pearl's items: ids 0..464. */
     private const val DP_ITEMS = 465
@@ -1300,6 +1308,20 @@ object NdsArt {
         "FIGHTING" to 'E', "COMBAT" to 'F', "KAMPF" to 'D', "LOTTA" to 'I', "LUCHA" to 'S', "かくとう" to 'J', "격투" to 'K',
     )
 
+    private fun japanesePlatinum(code: String, rev: Int) = code == "CPUJ" && rev == 0
+
+    /**
+     * A Japanese Platinum whose own text can't be decoded (a Chinese fan translation remaps the glyphs): the app's
+     * English tables, which [displaySpeciesName] and friends translate to Chinese. Showing the remapped codes would
+     * put Hangul over every name.
+     */
+    private fun platinumFallbackNames(): Names {
+        val species = (0..493).map { speciesNamesPlatinum[it].orEmpty() }
+        val moves = (0..(moveDataPlatinum.keys.maxOrNull() ?: 0)).map { moveDataPlatinum[it]?.name.orEmpty() }
+        val items = (0..(itemNamesPlatinum.keys.maxOrNull() ?: 0)).map { itemNamesPlatinum[it].orEmpty() }
+        return Names(species, moves, items, emptyList(), 'E')
+    }
+
     /** [rom]'s own names ([Names]), or null for a cart this doesn't read. */
     fun readNames(rom: Path): Names? = withRomFile(rom) { f ->
         val header = f.read(0, 0x200)
@@ -1314,18 +1336,25 @@ object NdsArt {
             return Names(lines(banks.species), lines(banks.moves), lines(banks.items),
                 lines(banks.places), FIGHTING[types.getOrNull(1)?.trim()?.uppercase()] ?: 'E', gen5 = true, bw2 = sequel)
         }
+        val platinumJapan = japanesePlatinum(code, rev)
         val banks = when {
             code == OriginHeartGold.CODE && OriginHeartGold.matches { off, len -> f.read(off, len) } -> NAMES_ORIGIN
-            isPlatinum(code, rev) -> NAMES_PLATINUM
+            isPlatinum(code, rev) -> if (platinumJapan) NAMES_PLATINUM_JA else NAMES_PLATINUM
             isDiamondPearl(code) -> NAMES_DIAMOND
             isHgss(code, rev) -> when (code[3]) { 'K' -> NAMES_HEARTGOLD_KO; 'J' -> NAMES_HEARTGOLD_JA; else -> NAMES_HEARTGOLD }
             else -> return null
         }
         val msg = Narc(file(f, header, banks.msg) ?: return null)
         fun lines(bank: Int) = msg.member(bank)?.let { Gen4Text.lines(it) }.orEmpty()
+        val species = lines(banks.species)
         val types = lines(banks.types)
-        Names(lines(banks.species), lines(banks.moves), lines(banks.items), lines(banks.places),
-            FIGHTING[types.getOrNull(1)?.trim()?.uppercase()] ?: 'E')
+        val language = FIGHTING[types.getOrNull(1)?.trim()?.uppercase()] ?: 'E'
+        // A Japanese cart's Fushigidane is the sanity check: the fan translation's codes read as other scripts, and its
+        // names cannot be recovered with the stock charmap.
+        if (platinumJapan && (language != 'J' || !species.getOrNull(1).orEmpty().contains("フシギダネ"))) {
+            return platinumFallbackNames()
+        }
+        return Names(species, lines(banks.moves), lines(banks.items), lines(banks.places), language)
     }
 
     /**
@@ -1505,11 +1534,28 @@ object NdsArt {
         "/poketool/pl_pokezukan.narc", "/poketool/personal/wotbl.narc", "/poketool/personal/evo.narc",
         "/poketool/pokegra/pl_pokegra.narc", PLATINUM_DEX, PLATINUM_FRONT)
 
+    // Japanese Platinum's own bank numbers: 686 the descriptions, 698 the categories, 604 the ability names.
+    private val DEX_PLATINUM_JA = DexFiles("/msgdata/pl_msg.narc", 686, 698, 604,
+        "/application/zukanlist/zkn_data/zukan_data_gira.narc", "/poketool/personal/pl_personal.narc",
+        "/poketool/pl_pokezukan.narc", "/poketool/personal/wotbl.narc", "/poketool/personal/evo.narc",
+        "/poketool/pokegra/pl_pokegra.narc", PLATINUM_DEX, PLATINUM_FRONT)
+
+    // A Chinese fan translation of Japanese Platinum: the descriptions and categories it left in English (688 / 704),
+    // and no readable ability bank (-1: [dex] takes the English names by ability id, which the display translates).
+    private val DEX_PLATINUM_JA_EN = DexFiles("/msgdata/pl_msg.narc", 688, 704, -1,
+        "/application/zukanlist/zkn_data/zukan_data_gira.narc", "/poketool/personal/pl_personal.narc",
+        "/poketool/pl_pokezukan.narc", "/poketool/personal/wotbl.narc", "/poketool/personal/evo.narc",
+        "/poketool/pokegra/pl_pokegra.narc", PLATINUM_DEX, PLATINUM_FRONT)
+
     /** Renegade Platinum's: Platinum's files, its own pages and pictures under rom-art. */
     private val DEX_RENEGADE = DexFiles("/msgdata/pl_msg.narc", 706, 711, 610,
         "/application/zukanlist/zkn_data/zukan_data_gira.narc", "/poketool/personal/pl_personal.narc",
         "/poketool/pl_pokezukan.narc", "/poketool/personal/wotbl.narc", "/poketool/personal/evo.narc",
         "/poketool/pokegra/pl_pokegra.narc", RENEGADE_DEX, RENEGADE_FRONT)
+
+    /** An ability's English name from the app's table, for a cart whose own ability bank can't be read. */
+    private fun englishAbilityName(id: Int) =
+        chineseAbilityNames.getOrNull(id)?.substringAfter('|', "")?.trim().orEmpty()
 
     /**
      * The DEX pages ([DexFiles.pages]) and front pictures ([DexFiles.fronts]), all from the cart ([DexFiles] has where):
@@ -1528,7 +1574,8 @@ object NdsArt {
         val msg = Narc(file(f, header, d.msg) ?: return)
         val text = msg.member(d.description)?.let { Gen4Text.lines(it) } ?: return
         val category = msg.member(d.category)?.let { Gen4Text.lines(it) } ?: return
-        val abilities = msg.member(d.abilities)?.let { Gen4Text.lines(it) } ?: emptyList()
+        val abilities = if (d.abilities >= 0) msg.member(d.abilities)?.let { Gen4Text.lines(it) } ?: emptyList() else emptyList()
+        fun ability(id: Int) = abilities.getOrElse(id) { "" }.ifBlank { englishAbilityName(id) }
         val zukan = Narc(file(f, header, d.zukan) ?: return)
         val heights = zukan.member(0) ?: return
         val weights = zukan.member(1) ?: return
@@ -1551,7 +1598,7 @@ object NdsArt {
                 // HP, ATTACK, DEFENSE, SP. ATK, SP. DEF, SPEED (the record keeps SPEED fourth)
                 b(0).toString(), b(1).toString(), b(2).toString(), b(4).toString(), b(5).toString(), b(3).toString(),
                 b(6).toString(), b(7).toString(), b(8).toString(), b(0x10).toString(), b(0x14).toString(), b(0x15).toString(),
-                abilities.getOrElse(b(0x16)) { "" }, if (b(0x17) != 0) abilities.getOrElse(b(0x17)) { "" } else "",
+                ability(b(0x16)), if (b(0x17) != 0) ability(b(0x17)) else "",
                 // Its regional Dex number (0: not in it), its evolutions (method,param,target;...), its level-up moves
                 // (level:move,...) and its TM / HM bits (TM01 .. TM92, HM01 .. HM08, low bit first) as hex.
                 if (species * 2 + 2 <= johto.size) u16(johto, species * 2).toString() else "0",
