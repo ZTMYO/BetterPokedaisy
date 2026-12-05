@@ -1416,8 +1416,9 @@ object NdsArt {
             val rev = header[0x1E].toInt() and 0xFF
             val reader = { off: Long, len: Int -> f.read(off, len) }
             val hgss = isHgss(code, rev) && !OriginHeartGold.matches(reader)
-            // Platinum: USA rev 1 and Renegade Platinum (edited in place: its own machines).
-            val platinum = code == "CPUE" && rev == 1
+            // Platinum: USA rev 1, Japanese rev 0 (the Chinese fan translation keeps its header) and Renegade Platinum
+            // (edited in place: its own machines).
+            val platinum = code == "CPUE" && rev == 1 || code == "CPUJ" && rev == 0
             // Diamond / Pearl: Platinum's kind of files under their older names (Pearl's personal data its own: Magmar's and
             // Electabuzz's lines hold other items).
             val dp = !hgss && !platinum && isDiamondPearl(code)
@@ -1432,8 +1433,15 @@ object NdsArt {
                 else -> listOf("/msgdata/pl_msg.narc", "/poketool/personal/pl_personal.narc", "/poketool/personal/wotbl.narc",
                     "/poketool/personal/evo.narc", "/poketool/waza/pl_waza_tbl.narc")
             }
-            val abilityBank = if (platinum) 610 else if (dp) 552 else when (code[3]) { 'K' -> 715; 'J' -> 711; else -> 720 }
-            val abilities = Narc(file(f, header, files[0]) ?: return null).member(abilityBank)?.let { Gen4Text.lines(it) } ?: return null
+            val abilityBank = if (platinum) {
+                if (code == "CPUJ") 604 else 610
+            } else if (dp) 552 else when (code[3]) { 'K' -> 715; 'J' -> 711; else -> 720 }
+            val abilities = if (platinum && code == "CPUJ" && names.language != 'J') {
+                // The Chinese fan translation remaps the ability bank's glyphs: the English names by id stand in.
+                List(chineseAbilityNames.size) { englishAbilityName(it) }
+            } else {
+                Narc(file(f, header, files[0]) ?: return null).member(abilityBank)?.let { Gen4Text.lines(it) } ?: return null
+            }
             val personal = Narc(file(f, header, files[1]) ?: return null)
             val learnsets = Narc(file(f, header, files[2]) ?: return null)
             val evolutions = Narc(file(f, header, files[3]) ?: return null)

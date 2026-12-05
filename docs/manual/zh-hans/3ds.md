@@ -3,7 +3,7 @@ title: 在 Nintendo 3DS 上安装
 summary: 一步步把 PokeDaisy 自制程序装到 3DS 上，添加游戏和存档，并开启声音。
 section: start
 order: 80
-source_sha256: 419646b1398b9a81a526a1aa02e189bfcd306b30bc613560f51339dd8ae6c5c1
+source_sha256: f7806e4015d564a12a5a71e7c7de8d5a1303ff5ae6a246125449834bd247abc5
 keywords: [3ds, new 3ds, 2ds, nintendo 3ds, 自制程序, homebrew launcher, 3dsx, luma, luma3ds, rosalina, cfw, 自定义固件, sd 卡, dspfirm, dsp 固件, 没有声音, 安装 3ds]
 ---
 

@@ -3,7 +3,7 @@ title: 图鉴
 summary: 查看已见和已捕获标记，以及宝可梦的能力、进化、出现地点和可学招式。
 section: companion
 order: 6
-source_sha256: b8327afaa864d74321f46c4181872ed46b758e35d2c728ffa87ae27de11ec29e
+source_sha256: 9d4d14f72feef0032f7ed1190da182e3c462879633b22e0f43b6060e19611f19
 keywords: [图鉴, 条目, 已见, 已捕捉, 已拥有, 全国图鉴, 地区图鉴, 进化, 如何进化, 哪里捕捉, 地点, 遭遇, 招式, 升级招式, 招式学习器, 种族值, 特性, 蛋群, 捕获率]
 ---
 

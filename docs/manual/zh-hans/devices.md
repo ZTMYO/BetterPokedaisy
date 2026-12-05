@@ -3,7 +3,7 @@ title: 屏幕与设备
 summary: PokeDaisy 如何使用双屏、单屏、竖持的手机或折叠屏手机，以及移动游戏和伴侣面板的各项设置。
 section: start
 order: 3
-source_sha256: 7c082965b3c6e11b86724eeb6ac9bd2009c4c75dad087a9fb8e422d2ff03e98f
+source_sha256: 5e660339d5489f1721c20a109a2cac4a6eb3ae07ab49723672974af84a39ecd5
 keywords: [nds, nintendo ds, 触摸屏, 触控笔, platinum, heartgold, soulsilver, 双屏, 两块屏幕, thor, ayn, retroid, duo, anbernic, rg ds, 单屏, pocket 6, 手机, 竖屏, 横屏, 旋转, 平板, 侧边面板, 窗口, 弹窗, 加载, 加载缓慢, 伴侣面板视图, 显示, 下屏, 上屏, 折叠屏, 折叠手机, 折叠, 翻盖, galaxy z fold, pixel fold, 铰链, 桌面模式, flex 模式, 书本, 半开]
 ---
 

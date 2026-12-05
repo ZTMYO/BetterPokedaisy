@@ -3,7 +3,7 @@ title: 故障排查与常见问题
 summary: 解答游戏缺失、存档丢失、音乐静音、成就以及应用联网内容等常见问题。
 section: help
 order: 3
-source_sha256: 0dd7400c894574c3314ded29a0effc7b1067d33ddef506d994a5843f22341ace
+source_sha256: ea2ac0384ed942bbfff1ae84cb51d5d21aedf3e6a62ece1cf35ffd7ab3633a25
 keywords: [帮助, 常见问题, 故障, 错误, 无法使用, 游戏缺失, 隐私, 数据, 网络, 联网, 离线, 联系, 报告, discord, 社区, 支持]
 ---
 

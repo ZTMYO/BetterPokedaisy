@@ -8,6 +8,7 @@ import com.pokedaisy.app.companion.i18n.L10n
 import com.pokedaisy.app.companion.ui.DocsSource
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * The manual source both screens read. English and Simplified Chinese keep separate caches and URLs; the
@@ -32,13 +33,22 @@ object DocsStore {
         BuildConfig.VERSION_NAME,
     )
 
-    /** The bundled Chinese manual, copied into its cache once so HELP reads it before any download. */
+    @Volatile private var bundled: ByteArray? = null
+    @Volatile private var bundledStamp: String? = null
+
+    /** The bundled Chinese manual, copied into its cache when the shipped copy changes, so HELP reads it before any
+     * download; a downloaded newer copy stays while the asset is the same. */
     private fun chineseDir(context: Context): File {
         val dir = File(context.applicationContext.filesDir, "docs-zh-hans")
         val manual = File(dir, "docs.json")
-        if (!manual.isFile) runCatching {
+        val stamp = File(dir, "asset.version")
+        val bytes = bundled ?: context.assets.open("docs-zh-hans.json").use { it.readBytes() }.also { bundled = it }
+        val stampText = bundledStamp ?: MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }.also { bundledStamp = it }
+        if (!manual.isFile || runCatching { stamp.readText() }.getOrNull() != stampText) runCatching {
             dir.mkdirs()
-            context.assets.open("docs-zh-hans.json").use { input -> manual.outputStream().use { input.copyTo(it) } }
+            manual.writeBytes(bytes)
+            stamp.writeText(stampText)
         }
         return dir
     }

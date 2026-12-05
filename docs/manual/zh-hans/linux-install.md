@@ -3,7 +3,7 @@ title: 在 Linux、Steam Deck 和掌机上安装
 summary: 选择正确的下载文件，在 Steam Deck、Linux 电脑或 Linux 掌机（或 RetroArch 中的核心）上安装 PokeDaisy，添加游戏并迁移存档。
 section: start
 order: 85
-source_sha256: 4846702e1b5ad2c287c910679202292d4a91749006dad8c49da96fae77340f42
+source_sha256: aac2b343b9d1db7745bf4cd5fdc161ed65f4278146f9c408eab51908467b938e
 keywords: [linux 安装, linux, steam deck, steamos, 游戏模式, 非 steam 游戏, trimui, brick, smart pro, crossmix, nextui, nxredux, portmaster, rocknix, knulli, muos, plorpos, spruceos, retroarch, libretro, 核心, 解压, glibc, sdl2, chmod, 权限不足]
 ---
 

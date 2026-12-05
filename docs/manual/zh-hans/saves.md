@@ -3,7 +3,7 @@ title: 存档、备份和即时存档
 summary: 了解存档的位置和保护方式、如何与 RetroArch 共享，以及即时存档、恢复游戏和倒退的工作方式。
 section: start
 order: 5
-source_sha256: 3be739189ca4bcf6d57458cca02f2eea0642704c7004a3ad3aa2351f7ba08d62
+source_sha256: 5e5b7a0ca13489ad55468b004d35bd72fe344c8aeff66c4818c573b49d7dad6c
 keywords: [存档文件, sav, srm, 即时存档, 快速保存, 快速读取, 读取, 槽位, 备份, 恢复, retroarch, 同步, syncthing, 恢复游戏, 继续, 倒退, 撤销, 丢失存档, 进度, 存档备份, 存档位置, 压缩存档]
 ---
 

@@ -3,7 +3,7 @@ title: NUZLOCKE 挑战
 summary: NUZLOCKE 标签页帮助记录挑战进度，包括每个区域一次遭遇和濒死成员退出挑战。
 section: player
 order: 6
-source_sha256: 0ea3e7bc10f43ec79a10c6d298d99337dc23a77f8ed582481c3fbaa5e6f53c1c
+source_sha256: 1bd410b4aff13b3de9e421f8f7cab25a4a68bed40b73644c35377084ba1e8f1d
 keywords: [nuzlocke, 挑战, 硬核, 记录, 遭遇, 首次遭遇, 道路, 永久死亡, 濒死, 墓园, 重复排除, 规则]
 ---
 

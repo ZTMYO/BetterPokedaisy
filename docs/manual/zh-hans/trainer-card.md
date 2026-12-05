@@ -3,7 +3,7 @@ title: 训练家卡
 summary: 训练家卡标签页按游戏原有的方式显示卡片正反面。
 section: companion
 order: 8
-source_sha256: 5ab2907413e76e3810d8d8c48d5205cc5ec47e456809bc0e5d1efd7029e9c884
+source_sha256: 45403aae554c24c7a185ad9e9153b13fbf2e76fb386946e1aff665233eb16f77
 keywords: [训练家卡, 编号, 游玩时间, 徽章, 星星, 金钱, 资料]
 ---
 
