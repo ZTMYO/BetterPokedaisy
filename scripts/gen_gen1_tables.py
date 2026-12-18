@@ -6,9 +6,13 @@ straight from the ROM the user owns (nothing is downloaded):
     scripts/gen_gen1_tables.py yellow_de|yellow_fr|yellow_it|yellow_es <rom.gb>
     scripts/gen_gen1_tables.py red|blue <rom.gb> <english yellow.gb>
     scripts/gen_gen1_tables.py red_de|blue_de <rom.gb> <english red|blue.gb>
+    scripts/gen_gen1_tables.py red_fr|blue_fr|red_it|blue_it|red_es|blue_es <rom.gb> <english red|blue.gb>
     scripts/gen_gen1_tables.py purered <PureRed v2.7.6.gb>
     scripts/gen_gen1_tables.py pureblue <PureBlue v2.7.6.gb> <PureRed v2.7.6.gb>
+    scripts/gen_gen1_tables.py puregreen <PureGreen v2.7.6.gb> <PureRed v2.7.6.gb>
     scripts/gen_gen1_tables.py yellow_legacy <Yellow Legacy v1.0.10.gb> <english yellow.gb>
+    scripts/gen_gen1_tables.py shin_red <Shin Pokemon Red (v1.25.0).gb> <english yellow.gb>
+    scripts/gen_gen1_tables.py shin_blue <Shin Pokemon Blue (v1.25.0).gb> <Shin Pokemon Red (v1.25.0).gb>
     scripts/gen_gen1_tables.py brown <Pokemon Brown (v6.1.2).gb>
     scripts/gen_gen1_tables.py brown_601 <Pokemon Brown (v6.0.1).gb> <Pokemon Brown (v6.1.2).gb>
 
@@ -17,9 +21,9 @@ V1.0.10 is the patched cart byte for byte, so its pokeyellow.sym names every tab
 shapes at its own addresses, with its own moves, TMs, chart and growth rates. Its species, types, items and maps are
 Yellow's (checked, `shares`), so only the rest is written.
 
-PureRed / PureBlue v2.7.6 (Vortyne/pureRGB, a pret/pokered fork: its `make red blue` with rgbds 1.0.3 is both
-releases byte for byte, so its pokered.sym names every table) write one set, *PureRgb.kt: PureBlue's tables are
-PureRed's at the same addresses (pureblue checks it and writes nothing). PureRGB changed the tables' shapes: move and
+PureRed / PureBlue / PureGreen v2.7.6 (Vortyne/pureRGB, a pret/pokered fork: its `make red blue green` with rgbds 1.0.3
+or 1.0.4 is the three releases byte for byte, so its pokered.sym names every table) write one set, *PureRgb.kt: PureBlue's
+and PureGreen's tables are PureRed's at the same addresses (pureblue / puregreen check it and write nothing). PureRGB changed the tables' shapes: move and
 item names behind pointer tables, 35-byte base data (MEW in the main table), 5-byte InternalMapEntries, types of its
 own (NONE, CRYSTAL, TRI, FLOATING, MAGMA and BONEMERANG's second GROUND) and forms (FLOATING WEEZING, the spirits:
 internal species carrying a base species' Dex number, its NonDexPokemonSpecies - left out of the names, which go by
@@ -28,7 +32,7 @@ Dex number).
 Red and Blue (pret/pokered's builds, = retail) write nothing: every table, read from their own
 addresses (pokered.sym), is checked equal to Yellow's, so the app keeps one set (the Yellow files).
 
-Writes app/src/main/kotlin/.../companion/data/{SpeciesNames,SpeciesTypes,MoveData,
+Writes shared/src/commonMain/kotlin/.../companion/data/{SpeciesNames,SpeciesTypes,MoveData,
 ItemNames,TypeChart,MapSecData,Gen1Species}<Suffix>.kt; for the German, French, Italian and
 Spanish carts, only their names (YellowText<Lang>Gen.kt): their species ids, types, moves' types
 and powers, base stats and type chart are English's byte for byte (checked here), their map ids too.
@@ -49,7 +53,7 @@ import os
 import struct
 import sys
 
-OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "src", "main", "kotlin",
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared", "src", "commonMain", "kotlin",
                        "com", "pokedaisy", "app", "companion", "data")
 
 GAMES = {
@@ -97,9 +101,9 @@ GAMES = {
     # PureRed / PureBlue v2.7.6 (Vortyne/pureRGB at tag v2.7.6: pokered.sym / pokeblue.sym put every table here at the
     # same address in both builds).
     **{v: dict(
-        suffix="PureRgb", charset="PURE", growth_rates=True, town_map="regionmap/pure_red.png / pure_blue.png",
+        suffix="PureRgb", charset="PURE", growth_rates=True, town_map="regionmap/pure_red.png / pure_blue.png / pure_green.png",
         label=f"Pokemon Pure{v[4:].title()} v2.7.6",
-        sha1=sha1, **({"same_as": "purered"} if v == "pureblue" else {}),
+        sha1=sha1, **({"same_as": "purered"} if v != "purered" else {}),
         monster_names=(0x33, 0x55C6), name_len=10, internal_count=0xBE, non_dex=(0x2C, 0x5465),
         pokedex_order=(0x10, 0x5155),
         base_stats=(0x2C, 0x6445), base_stats_size=35, dex_count=151,
@@ -116,7 +120,8 @@ GAMES = {
                     items={1: "MASTER BALL", 4: "POKé BALL", 5: "HYPER BALL", 20: "POTION", 0xC9: "TM01", 0xC4: "HM01"},
                     maps={0: "PALLET TOWN", 7: "SAFFRON CITY", 8: "FUCHSIA CITY", 0x0C: "ROUTE 1"}),
     ) for v, sha1 in (("purered", "2e94d09c1e16a57eb079404c030f26fdeeac949d"),
-                      ("pureblue", "d419fe244fa17196f7df46ddab47c840e7573652"))},
+                      ("pureblue", "d419fe244fa17196f7df46ddab47c840e7573652"),
+                      ("puregreen", "fe4c63a67c8b28770916cc7b1788f9eeb04ccf02"))},
     # Yellow Legacy v1.0.10: every address from its own pokeyellow.sym.
     "yellow_legacy": dict(
         suffix="YellowLegacy", growth_rates=True, shares=("SpeciesNames", "SpeciesTypes", "ItemNames", "MapSecData"),
@@ -137,6 +142,31 @@ GAMES = {
                     types={},
                     moves={1: ("POUND", 0, 40)},
                     items={1: "MASTER BALL", 4: "POKé BALL", 20: "POTION", 0xC9: "TM01", 0xC4: "HM01"},
+                    maps={0: "PALLET TOWN", 1: "VIRIDIAN CITY", 0x0C: "ROUTE 1"}),
+    ),
+    # Shin Pokémon Red v1.25.0 (jojobear13's pret/pokered fork, the release's BPS over Red): Red's RAM, its tables moved (mapped
+    # from pokered.sym by scripts/port_gen1.py --loose, each found by its contents). Its species, types, places and TM moves
+    # are Red's = Yellow's (checked, `shares`); its own: BIDE, METRONOME and STRUGGLE typeless (the old BIRD slot, id 6, which
+    # it prints TYPELESS), NIGHT SHADE's power 1, GHOST 2x on PSYCHIC, and three item slots named (SURFBOARD, MIST STONE,
+    # M.GENE). MEW sits in the main base stats table (its slot 151).
+    "shin_red": dict(
+        suffix="ShinRed", shares=("SpeciesNames", "SpeciesTypes", "MapSecData", "Gen1Species", "ItemDescriptionsTm"),
+        typeless=6,
+        label="Shin Pokemon Red v1.25.0",
+        sha1="0785d2831939eda071648440b98581d2b7690567",
+        monster_names=(0x07, 0x423E), name_len=10, internal_count=190,
+        pokedex_order=(0x10, 0x50CD),
+        base_stats=(0x0E, 0x43DE), base_stats_size=28, dex_count=151, mew_base_stats=(0x0E, 0x5446),
+        moves=(0x0E, 0x4000), move_count=165, move_names=(0x2C, 0x4000),
+        item_names=(0x01, 0x4644), item_count=0x61,
+        tm_moves=(0x04, 0x795B),
+        type_names=(0x09, 0x4080), type_count=0x1B,
+        type_effects=(0x0F, 0x6666),
+        external_maps=(0x1C, 0x52F2), internal_maps=(0x1C, 0x5361), first_indoor_map=0x25, map_count=0xF8,
+        checks=dict(species={1: "BULBASAUR", 25: "PIKACHU", 150: "MEWTWO", 151: "MEW"},
+                    types={1: (0x16, 0x03), 25: (0x17, 0x17), 151: (0x18, 0x18)},
+                    moves={1: ("POUND", 0, 40), 85: ("THUNDERBOLT", 0x17, 95), 117: ("BIDE", 6, 0), 101: ("NIGHT SHADE", 8, 1)},
+                    items={1: "MASTER BALL", 4: "POKé BALL", 7: "SURFBOARD", 20: "POTION", 0xC9: "TM01", 0xC4: "HM01"},
                     maps={0: "PALLET TOWN", 1: "VIRIDIAN CITY", 0x0C: "ROUTE 1"}),
     ),
     # Pokémon Brown 6.1.2 / 6.0.1 (Koolboyman's Rijon on Red's engine, 2 MB, no source): Red's RAM (every wram symbol
@@ -213,6 +243,35 @@ GAMES = {
                     items={1: "MEISTERBALL", 4: "POKéBALL", 20: "TRANK"}, maps={0: "ALABASTIA", 0x0C: "ROUTE 1"}))
        for v, title, sha1 in (("red", "Rote", "87d523fe1a0c548db7c5477b451ddec1eb083c06"),
                               ("blue", "Blaue", "20e72dc6f41493eee1fdd0cef54214e6c3389688"))},
+    # French / Italian / Spanish Red / Blue: as the German ones, their language's Yellow names (checked against its
+    # YellowText<Lang>Gen.kt, nothing written). Addresses from scripts/port_gen1.py.
+    **{f"{v}_{lang}": dict(
+        suffix=f"Yellow{lang.title()}", label=label, sha1=sha1, names_only=True, english=v,
+        text_as=f"YellowText{lang.title()}Gen.kt", map_renames=renames, charset=cs, machine_prefixes=pre,
+        monster_names=(0x07, 0x421E), name_len=10, internal_count=190,
+        pokedex_order=(0x10, order), base_stats=(0x0E, 0x43DE), base_stats_size=28, dex_count=150,
+        moves=(0x0E, 0x4000), move_count=165, move_names=(0x2C, 0x4000),
+        item_names=(0x01, items), item_count=0x61,
+        type_effects=(0x0F, effects),
+        external_maps=(0x1C, ext), internal_maps=(0x1C, ext + 0x6F), first_indoor_map=0x25, map_count=0xF8,
+        checks=checks)
+       for lang, cs, pre, order, effects, ext, renames, checks, carts in [
+        ("fr", "DF", ("CT", "CS"), 0x4FAA, 0x6489, 0x5317, {},
+         dict(species={1: "BULBIZARRE", 25: "PIKACHU", 151: "MEW"}, moves={85: "TONNERRE"},
+              items={1: "MASTER BALL", 4: "POKé BALL", 20: "POTION"}, maps={0: "BOURG PALETTE", 0x0C: "ROUTE 1"}),
+         [("red", "Pokemon - Version Rouge (France)", "47a7622fa30e6402a3891fe65b3a930bf9bd7aec", 0x472D),
+          ("blue", "Pokemon - Version Bleue (France)", "47faa910d0e073c600665bf9c83b6bd17babdf8a", 0x472D)]),
+        ("it", "IS", ("MT", "MN"), 0x4FB6, 0x6477, 0x5313, {},
+         dict(species={1: "BULBASAUR", 25: "PIKACHU", 151: "MEW"}, moves={85: "FULMINE"},
+              items={1: "MASTER BALL", 4: "POKé BALL", 20: "POZIONE"}, maps={0: "BIANCAVILLA", 0x0C: "PERCORSO 1"}),
+         [("red", "Pokemon - Versione Rossa (Italy)", "65b97cf8f2f1cff711a6d08c6c894c8ce65ce522", 0x472D),
+          ("blue", "Pokemon - Versione Blu (Italy)", "f69ed1a1332f04c24c7db899a09019bb045fa8b3", 0x472C)]),
+        ("es", "IS", ("MT", "MO"), 0x4FB4, 0x6483, 0x5316, {},
+         dict(species={1: "BULBASAUR", 25: "PIKACHU", 151: "MEW"}, moves={85: "RAYO"},
+              items={1: "MASTER BALL", 4: "POKé BALL", 20: "POCIÓN"}, maps={0: "PUEBLO PALETA", 0x0C: "RUTA 1"}),
+         [("red", "Pokemon - Edicion Roja (Spain)", "fc17c5b904d551b1b908054ccd1c493f755f832a", 0x472B),
+          ("blue", "Pokemon - Edicion Azul (Spain)", "7715e7b133e8634df48918b9138374110212a108", 0x472B)]),
+    ] for v, label, sha1, items in carts},
 }
 
 CHARS = {0x7F: " ", 0xBA: "é", 0xE0: "'", 0xE3: "-", 0xE6: "?", 0xE7: "!", 0xE8: ".", 0xEF: "♂", 0xF5: "♀",
@@ -298,6 +357,12 @@ def kmap(name, typ, items):
     lines = [f"val {name}: Map<Int, {typ}> = mapOf("]
     lines += [f"    {k} to {v}," for k, v in items]
     return "\n".join(lines) + "\n)\n"
+
+
+# Shin Pokémon Blue v1.25.0: every table at Shin Red's place; `same_as` checks they read the same, and it writes nothing.
+GAMES["shin_blue"] = dict(GAMES["shin_red"], label="Shin Pokemon Blue v1.25.0", sha1="b3f063e50d6f6c5daaa71c7ed759d9236f02740a",
+                          same_as="shin_red")
+GAMES["shin_blue"].pop("shares")
 
 
 def main():

@@ -1,5 +1,5 @@
 // Which game is running and where its RAM globals live - the C twin of the
-// app's NativeConfig (app/.../companion/data/NativeReader.kt). Only the
+// app's NativeConfig (shared/.../companion/data/NativeReader.kt). Only the
 // fields this port reads so far; the values are generated from gamedata/,
 // like the app's (pd_configs_gen.h, from gamedata/targets/3ds.toml).
 #ifndef PD_GAME_H
@@ -10,6 +10,9 @@
 #include <stdint.h>
 
 #include "pd_tables.h"
+
+// The most map sections past FLY's table a game offers (pd_config.flyExtra).
+#define PD_FLY_EXTRA 24
 
 enum pd_game_kind {
     PD_GAME_NONE = 0,
@@ -67,9 +70,13 @@ enum pd_guide_id {
     PD_GUIDE_GB_CRYSTAL,
     PD_GUIDE_LETS_GO,
     PD_GUIDE_MONOMYTH,
+    PD_GUIDE_MONOMYTH_V1_2,
     PD_GUIDE_GB_POLISHED,
     PD_GUIDE_GB_YELLOW_LEGACY,
     PD_GUIDE_GB_CRYSTAL_LEGACY,
+    PD_GUIDE_GB_GOLD,
+    PD_GUIDE_GB_SILVER,
+    PD_GUIDE_AMETHYST_V143,
 };
 
 // struct Pokemon's party fields (the app's PartyMonLayout): the party-only fields after the
@@ -90,6 +97,7 @@ struct pd_party_layout {
     bool eggInIvWord;       // the egg flag is the IV word's bit 30
     bool hasStats;          // IVs / EVs / nature / stats come out right from these offsets
     bool natureModifier;    // expansion's Mints: +0x12's bits above the language are XORed into the nature
+    bool natureInSheen;     // a changed nature in the EV substruct's last byte, 0 = as born (Odyssey, Crystal Advance Redux)
     int nicknameOff, nicknameLen;
     bool rowe;              // R.O.W.E.'s bit-packed struct (no substructs, no IVs, no held item)
     bool eliteRedux;        // Elite Redux's bit-packed struct (no substructs; IVs all 31)
@@ -104,7 +112,7 @@ struct pd_party_layout {
 };
 extern const struct pd_party_layout pd_party_layout_vanilla, pd_party_layout_quetzal, pd_party_layout_soulgold, pd_party_layout_soulgold_v121,
     pd_party_layout_team_rocket, pd_party_layout_rowe, pd_party_layout_rogue, pd_party_layout_elite_redux,
-    pd_party_layout_monomyth;
+    pd_party_layout_monomyth, pd_party_layout_sheen_nature;
 
 // USE on a Pokémon, GIVE and TAKE (the app's PartyItemFns, gamedata's PARTY_ITEMS_* records).
 struct pd_party_fns {
@@ -133,9 +141,14 @@ struct pd_pc_storage {
     bool direct;
     uint32_t cfruStorage, cfruMoves;
     uint32_t cfruExtra[6];
+    // A header of the game's own: where the records start (0 = right after the current box) and the struct's first
+    // word (0 = none); a plain record's IV word when it isn't a struct Pokemon's (+0x48; 0 = where it is).
+    int monsOff;
+    uint32_t magic;
+    int plainIvs;
 };
-extern const struct pd_pc_storage pd_pc_vanilla, pd_pc_static, pd_pc_plain, pd_pc_soulgold, pd_pc_unbound, pd_pc_radical_red,
-    pd_pc_amethyst, pd_pc_amethyst_v141, pd_pc_sword_shield, pd_pc_gs_chronicles;
+extern const struct pd_pc_storage pd_pc_vanilla, pd_pc_static, pd_pc_plain, pd_pc_soulgold, pd_pc_soulgold_v121, pd_pc_unbound, pd_pc_radical_red,
+    pd_pc_amethyst, pd_pc_amethyst_v141, pd_pc_amethyst_v143, pd_pc_sword_shield, pd_pc_gs_chronicles;
 
 // struct BattlePokemon's field offsets (the app's BattleMonLayout); a config without one is retail's.
 struct pd_battle_layout {
@@ -149,11 +162,13 @@ struct pd_battle_layout {
 };
 extern const struct pd_battle_layout pd_battle_layout_vanilla, pd_battle_layout_expansion, pd_battle_layout_tmt2,
     pd_battle_layout_team_rocket, pd_battle_layout_wishes, pd_battle_layout_rowe, pd_battle_layout_soulgold,
-    pd_battle_layout_elite_redux, pd_battle_layout_monomyth;
+    pd_battle_layout_elite_redux, pd_battle_layout_monomyth, pd_battle_layout_team_rocket_v3, pd_battle_layout_gen3_evolved,
+    pd_battle_layout_recordkeepers, pd_battle_layout_celia;
 
 struct pd_gb_config;
 struct pd_game_entry;
 struct pd_randomized;
+struct pd_kit_map;
 
 enum { PD_DEX_SB1 = 1, PD_DEX_SB2, PD_DEX_FIXED };
 
@@ -176,7 +191,11 @@ struct pd_item_descs {
     int stride, descOff, idOff, first, count;
     const struct pd_item_descs* next;
 };
-struct pd_wild_layout { int stride, land, water, rockSmash, fishing; };
+struct pd_wild_layout {
+    int stride, land, water, rockSmash, fishing;
+    int sand;         // the walking-on-sand table's place + 1 (Quetzal's beaches and deserts); 0 = none
+    bool quetzalOdds; // the slots' chances are Quetzal's own (the app's WildOdds.QUETZAL)
+};
 struct pd_night_wild { uint32_t hourAddr; int dayFrom, dayTo, skipGroup, skipNum; };
 
 struct pd_config {
@@ -198,6 +217,9 @@ struct pd_config {
     // Ruby / Sapphire: saveBlock1Ptr / saveBlock2Ptr are the blocks themselves, gBattleStruct a fixed block.
     bool staticSaveBlocks, battleStructStatic;
     uint32_t moneyOff;         // in SaveBlock1
+    bool moneyUnknown;         // the money isn't readable yet (an expansion game read by itself before its key is known)
+    int heldItemMask;          // a held item's bits in its u16 (expansion: 10, its other fields above); 0 = all 16
+    bool longNicknames;        // expansion 1.17+: 12-letter nicknames, the last two in the growth substruct's spare bits
     uint32_t maxMoney;         // the most the game lets a player hold (retail 999999)
     // The battle's FOE TEAM: gEnemyParty (6 struct Pokemon), gBattlerPartyIndexes
     // (u16 per battler: which one is out) and gBattleStruct (a pointer) ->
@@ -265,6 +287,8 @@ struct pd_config {
     bool mapSecWide;
     bool monIconPacked;       // Monomyth's own tile coder
     bool monIconRecord;       // Unbound's: an entry points at the tiles with their palette behind them (UnboundIconSource)
+    bool monIconZaForms;      // Unbound's ZA Megas builds: the added forms' records hold the tiles alone, coloured by
+                              // monIconPaletteIndices into monIconPaletteTable (species 254-276 and 1294-1313)
     // Emerald Rogue's own items: {tiles, palette} per entry from extraItemFirst on, extraItemCount of them.
     uint32_t extraItemIconTable;
     int extraItemFirst, extraItemCount, extraItemStride;
@@ -274,6 +298,7 @@ struct pd_config {
     uint32_t dexEntryStride;
     uint32_t speciesInfo;      // gBaseStats, 28 bytes per species
     uint32_t speciesToNational; // u16 per species from species 1
+    int notDexFirst, notDexLast; // species ids that carry their base form's number but aren't its entry (the app's notDexEntries)
     uint32_t abilityNames;     // 13 bytes each
     uint32_t frontPics;        // {LZ77 pointer, size, tag} per species
     uint32_t palettes;         // {LZ77 pointer, tag} per species
@@ -360,6 +385,23 @@ struct pd_config {
     int extraStarFlag; // a flag worth one more star (Legacy's FLAG_CAUGHT_MEW); 0 = none
     uint32_t museumWinnersOff, frontierBpOff; // in SaveBlock1 / SaveBlock2
 
+    // MISSIONS (Missions.kt's MissionTable, the config's `missions` record, pd_missions.h): the table, its size and how the
+    // save keeps the states (0 Unbound's vars, 1 the quest menu's bits, 2 a flag pair a quest), CFRU's expanded flags / vars
+    // in EWRAM, SaveBlock1's flags / vars / game stats / owned flags / rival's name, the game's "Remaining:" and reward
+    // lines, the story line's GetStory / VarGet / FlagGet, the quest menu's bits in SaveBlock2, a flag list's records and its
+    // more lists with their headings. missionTable 0 = none. Before FLY: pd_game.c's overlay copies from flyFlagGet on.
+    uint32_t missionTable;
+    int missionMax, missionLayout;
+    uint32_t missionFlagsAddr, missionVarsAddr;
+    int missionFlagsFirst, missionFlagsCount, missionVarsFirst, missionVarsCount;
+    uint32_t missionLowFlagsOff, missionLowVarsOff, missionGameStatsOff, missionCaughtOff, missionRivalNameOff;
+    uint32_t missionRemainingText, missionRewardText, missionStoryFn, missionVarGet, missionFlagGet;
+    uint32_t missionQuestBitsOff, missionSubBitsOff;
+    int missionStride, missionNameOff, missionTextOff, missionUnlockOff, missionDoneOff;
+    uint32_t missionMoreTables[2];
+    int missionMoreCounts[2];
+    uint32_t missionCategoryNames[3];
+
     // FLY (the app's FlyFns / HealWarp, Fly.kt): the game's own functions, called between frames (the Linux host's
     // quick menu). FlagGet, SetUpFieldMove_Fly, GetMapsecType, FadeScreen, Lock- / UnlockPlayerFieldControls and
     // SetFlyWarpDestination - or, Emerald's way (flyHealTo set), SetWarpDestinationToHealLocation /
@@ -372,7 +414,8 @@ struct pd_config {
     uint32_t flyPartySlot, flyDestinations;
     int flyFirstMapsec, flyCount;
     uint32_t flyCrcs[9];
-    int flyTypes[4], flyExtra[4];
+    // flyExtra: the sections past the table's (Emerald's Battle Frontier; R.O.W.E. has 22), 0-terminated.
+    int flyTypes[4], flyExtra[PD_FLY_EXTRA];
     uint32_t flyHealTo, flyMapWarp, flyReturn, flySaveBlock2Ptr; // gSaveBlock2Ptr: playerGender at +8
     int flySpecial[4][2]; // {map section, heal location} taken before the table's
     int flyGenderMapsec, flyMaleHeal, flyFemaleHeal; // the home town: by the player's gender
@@ -470,25 +513,45 @@ struct pd_game {
     // tables and art; the host sets them once the ROM is loaded (NULL = none).
     const uint8_t* rom;
     size_t romSize;
+    // Bytes the companion reads in place of the running ROM's at [shadowAddr] (WILD PIN's slots while a pin is in the
+    // host's ROM buffer: HERE and the DEX's AREA keep the game's own odds). NULL = none.
+    const uint8_t* shadow;
+    uint32_t shadowAddr;
+    size_t shadowLen;
     unsigned loadId; // new on every pd_game_detect (see pd_rom_id)
     char sha1[41];   // the whole ROM's, once pd_game_identify ran ("" before)
     // The game's shiny check (the app's NativeConfig.shinyBelow, set by hash): shiny when the shiny value is below it;
-    // 0 = the party layout's own rule, if any.
+    // 0 = the party layout's own rule, if any. shinyPlaintext / shinyNational: its pd_shiny_rom's flags.
     int shinyBelow;
+    bool shinyPlaintext, shinyNational, shinyRetail;
     // English FireRed / Emerald proven retail: its hash, a collection's dump of it or a randomizer's copy (the app's
     // retailRom, which FREE FLIGHT goes by).
     bool retail;
+    // Matched to a neighbour's config by guess (KNOWN_ROMS' "unverified" builds): what can be read from the ROM itself
+    // is read there instead (pd_icon.c: the party icons' tables from the Game Freak header).
+    bool guessed;
+    // An unknown build of a Gen 3 game (a hack or a rebuild PokeDaisy doesn't know): WHICH GAME IS THIS? offers the configs
+    // of its base game (pd_game_candidates), and [picked] is the one the player chose (pd_game_use), else NULL.
+    bool pickable;
+    const struct pd_candidate* picked;
     // A Game Boy game: no map-section names yet (the GBA hacks' come from pd_text.mapsecs / the ROM).
     bool hackMaps;
     // What the app shows of this ROM beyond its config (pd_games_gen.c, by SHA-1): its look, its PC's moves; NULL = none.
     const struct pd_game_entry* entry;
     const struct pd_randomized* randomized; // retail as a randomizer left it (pd_randomized.c), NULL = not
+    const struct pd_blocked_game* blocked; // removed at its maker's request (pd_blocked.h): no config, no game features; NULL = not
+    const struct pd_kit_map* kitMap; // a game kit's own region map (pd_kit.h); NULL = its engine's or its hack's
     char language; // the ROM header's language letter ('E', 'J', ...)
 };
 
 // The ROMs whose shiny check is known (pd_shiny_gen.c, from ShinyOdds.kt), NULL-terminated.
-struct pd_shiny_rom { const char* sha1; int below; };
+// plaintext: CFRU's unencrypted boxes; national: species ids are National Dex numbers (SHINY ODDS' WURMPLE); retail: a
+// retail cart (RETAIL_SHA1S: SHINY ODDS' starters and gifts).
+struct pd_shiny_rom { const char* sha1; int below; bool plaintext, national, retail; };
 extern const struct pd_shiny_rom pd_shiny_roms[];
+// Whether this game's battle records carry a shiny check the snapshot can read (a known shiny value or the party layout's
+// own rule). False for a game whose records the core can decode but whose shininess isn't known.
+bool pd_shiny_supported(const struct pd_game* g);
 
 // Which ROM the tabs' caches were built from: 0 = none, else new for every
 // game loaded. Not the ROM pointer - mGBA's 3DS build loads every game into
@@ -510,4 +573,23 @@ void pd_game_detect(struct pd_game* g, const uint8_t* header, size_t romSize);
 // retail's addresses.
 void pd_game_identify(struct pd_game* g);
 
+// BEST EFFORT's configs (the app's BestEffort.candidates, by the same ids): what an unknown build of a Gen 3 game can be
+// read as. [families]: the header codes' first three letters it's offered for, space-separated.
+struct pd_candidate {
+    const char* id;
+    const char* game; // the app's GameKind: two configs of one game never compete for SURE (Verdict.sure)
+    const char* families;
+    const char* title;
+    const struct pd_config* cfg;
+    enum pd_guide_id guide; // retail's own; a hack's comes from its known build
+};
+// The configs offered for [g] (pickable: an unknown build), in the app's order; 0 for any other game.
+int pd_game_candidates(const struct pd_game* g, const struct pd_candidate** out, int max);
+const struct pd_candidate* pd_candidate_by_id(const char* id);
+// Read [g] as [k] from now on: its config, look and guide, as a guess (g->guessed). The field items' and the PC's
+// addresses are the known build's, so they stay off (another build's data sits elsewhere).
+void pd_game_use(struct pd_game* g, const struct pd_candidate* k);
+// ... through [moved], [k]'s config rebuilt onto this ROM's own RAM globals (pd_be_moved; NULL = k's own): the look stays
+// [k]'s known build's.
+void pd_game_use_moved(struct pd_game* g, const struct pd_candidate* k, const struct pd_config* moved);
 #endif

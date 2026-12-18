@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -30,10 +31,12 @@ import com.android.resources.ScreenOrientation
 import com.pokedaisy.app.companion.BattleInput
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_BUSY
+import com.pokedaisy.app.companion.data.GameKind
 import com.pokedaisy.app.companion.data.MonView
 import com.pokedaisy.app.companion.data.MoveView
 import com.pokedaisy.app.companion.data.MoveVsFoe
 import com.pokedaisy.app.companion.data.SnapshotView
+import com.pokedaisy.app.companion.data.activeGame
 import com.pokedaisy.app.companion.data.spriteAsset
 import org.junit.After
 import org.junit.Before
@@ -79,6 +82,13 @@ class BattleButtonsScreenshotTest {
 
     @Test fun gen5Original() = paparazzi.snapshot { BattleScene(expand = false, style = BattleStyle.GEN5) }
 
+    @Test fun matchingPartyMembers() = paparazzi.snapshot {
+        val active = lead.copy(personality = 101)
+        val bench = active.copy(personality = 102, nickname = "SECOND")
+        BattleScene(window = BattleButtonsWindow.PARTY,
+            snap = battle.copy(party = listOf(active, bench), battlePlayer = listOf(active)))
+    }
+
     @Test fun dark() {
         com.pokedaisy.app.companion.ui.theme.DarkMode.override = true
         paparazzi.snapshot { BattleScene(window = BattleButtonsWindow.MOVES) }
@@ -88,6 +98,12 @@ class BattleButtonsScreenshotTest {
 
     /** A trainer battle: no RUN. */
     @Test fun trainer() = paparazzi.snapshot { BattleScene(snap = battle.copy(enemyParty = party.take(3))) }
+
+    // Hold to preview: a move held (the foe's hardest hit back and the outcome), then a teammate.
+    @Test fun moveHold() = paparazzi.snapshot { BattleScene(window = BattleButtonsWindow.MOVES, snap = holdBattle, previewHeld = 0) }
+    @Test fun moveHoldLow() = paparazzi.snapshot { BattleScene(window = BattleButtonsWindow.MOVES, snap = holdBattle, previewHeld = 3) }
+    @Test fun gen5MoveHold() = paparazzi.snapshot { BattleScene(window = BattleButtonsWindow.MOVES, snap = holdBattle, previewHeld = 0, style = BattleStyle.GEN5) }
+    @Test fun partyHold() = paparazzi.snapshot { BattleScene(window = BattleButtonsWindow.PARTY, snap = holdBattle, previewHeld = 2) }
 
     companion object {
         // Personalities, so the party window can pick them.
@@ -100,14 +116,27 @@ class BattleButtonsScreenshotTest {
                 MoveView("GROWL", "Normal", 40, 0),
                 MoveView("METAL CLAW", "Steel", 35, 50, vs("½x", 50)),
             ),
+            // The battle's own stats (Attack, Defense, Speed, Sp. Atk, Sp. Def): the move list's damage, hits and BEST.
+            battleStats = listOf(30, 22, 48, 28, 26), statStages = List(7) { 0 },
         )
         val battle: SnapshotView = FieldHudScreenshotTest.snapshot.copy(
             inBattle = true,
             // PIKACHU against a bird: SUGGESTIONS' pick (BEST).
             party = listOf(lead, party[1], party[2].copy(types = listOf("Electric"), moves = listOf(MoveView("ThunderShock", "Electric", 30, 40, vs("2x", 200))))) + party.drop(3),
             battlePlayer = listOf(lead),
-            battleOpponent = listOf(MonView(16, "PIDGEY", 9, 20, 26, "", listOf("Normal", "Flying"), spriteAsset("pokemon", 16))),
+            battleOpponent = listOf(MonView(16, "PIDGEY", 9, 20, 26, "", listOf("Normal", "Flying"), spriteAsset("pokemon", 16),
+                battleStats = listOf(17, 16, 20, 15, 15), statStages = List(7) { 0 })),
             battleInputState = BATTLE_INPUT_ACTION_SELECT,
+        )
+
+        /** [battle] with the foe's moves and a teammate's stats, for hold to preview's card. */
+        val holdBattle: SnapshotView = battle.copy(
+            party = battle.party.mapIndexed { i, mon ->
+                if (i != 2) mon else mon.copy(stats = com.pokedaisy.app.companion.data.MonStats(List(6) { 0 }, List(6) { 0 }, 0, listOf(30, 25, 20, 40, 30, 22)))
+            },
+            battleOpponent = battle.battleOpponent.map {
+                it.copy(moves = listOf(MoveView("TACKLE", "Normal", 30, 40, id = 33), MoveView("GUST", "Flying", 30, 40, id = 16)))
+            },
         )
 
         val input = object : BattleInput {
@@ -141,7 +170,31 @@ class BattleButtonsCloseUpScreenshotTest {
 
     @Test fun partyWindow() = paparazzi.snapshot { Right { BattleScene(window = BattleButtonsWindow.PARTY) } }
 
+    @Test fun modern() = modern { BattleScene() }
+
+    @Test fun modernMoveWindow() = modern { BattleScene(window = BattleButtonsWindow.MOVES) }
+
+    @Test fun modernPartyWindow() = modern { BattleScene(window = BattleButtonsWindow.PARTY) }
+
+    /** VIEW MODERN, in its own font. */
+    private fun modern(content: @Composable () -> Unit) {
+        com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN
+        com.pokedaisy.app.companion.ui.theme.AppFonts.override = com.pokedaisy.app.companion.ui.theme.AppFont.MODERN
+        try { paparazzi.snapshot { Right(content) } } finally {
+            com.pokedaisy.app.companion.ui.theme.AppViews.override = null
+            com.pokedaisy.app.companion.ui.theme.AppFonts.override = null
+        }
+    }
+
     @Test fun gen5() = paparazzi.snapshot { Right { BattleScene(style = BattleStyle.GEN5) } }
+
+    @Test fun undo() = paparazzi.snapshot { Right { BattleScene(input = undoInput) } }
+
+    @Test fun gen5Undo() = paparazzi.snapshot { Right { BattleScene(style = BattleStyle.GEN5, input = undoInput) } }
+
+    private val undoInput = object : BattleInput by BattleButtonsScreenshotTest.input {
+        override val undoTurns = 2
+    }
 
     @Test fun gen5MoveWindow() = paparazzi.snapshot { Right { BattleScene(window = BattleButtonsWindow.MOVES, style = BattleStyle.GEN5) } }
 
@@ -179,6 +232,21 @@ class BattleButtonsPhoneScreenshotTest {
 
     /** Between the touch controls' rows: the words stay whole. */
     @Test fun squeezed() = paparazzi.snapshot { BattleScene(expand = false, width = 2400, clearTop = 131, clearBottom = 549) }
+
+    /** The four Game Boy moves and CANCEL must all fit in the visible landscape stage. */
+    @Test fun gameBoyMoves() {
+        activeGame = GameKind.YELLOW
+        paparazzi.snapshot {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                val picture = Rect(600f, 0f, 1800f, 1080f)
+                Box(Modifier.align(Alignment.Center).fillMaxWidth(0.5f).fillMaxHeight().background(Color(0xFF487050)))
+                BattleButtons(
+                    BattleButtonsScreenshotTest.battle, shown = true, BattleButtonsScreenshotTest.input, showHints = true,
+                    core = picture, initialWindow = BattleButtonsWindow.MOVES, clearTop = 270,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -190,14 +258,16 @@ internal fun BattleScene(
     clearTop: Int = 0,
     clearBottom: Int = 0,
     style: BattleStyle = BattleStyle.GEN4,
+    previewHeld: Int? = null,
+    input: BattleInput = BattleButtonsScreenshotTest.input,
 ) {
     val left = (width - 1620) / 2f
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BattleFrame(expand, left)
         BattleButtons(
-            snap, shown = true, BattleButtonsScreenshotTest.input, showHints = true,
+            snap, shown = true, input, showHints = true,
             core = if (expand) null else Rect(left, 0f, left + 1620f, 1080f),
-            initialWindow = window, clearTop = clearTop, clearBottom = clearBottom, style = style,
+            initialWindow = window, clearTop = clearTop, clearBottom = clearBottom, style = style, previewHeld = previewHeld,
         )
     }
 }

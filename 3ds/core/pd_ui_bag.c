@@ -48,6 +48,17 @@ static int base_pockets(const struct pd_game* g, int out[PD_POCKET_COUNT]) {
     return n;
 }
 
+int pd_ui_bag_tab_of(const struct pd_game* g, const struct pd_snapshot* s, int pocket) {
+    int order[PD_POCKET_COUNT], tab = 0;
+    const int n = base_pockets(g, order);
+    for (int i = 0; i < n; i++) {
+        if (s->bag[order[i]].count <= 0) continue;
+        tab++;
+        if (order[i] == pocket) return tab;
+    }
+    return 0;
+}
+
 static void add_row(struct bag_view* v, struct pd_item item, const char* name, bool quantity, int pocket) {
     if (v->count >= MAX_ROWS) return;
     v->rows[v->count] = (struct bag_row){item, name, quantity, v->count, pocket};
@@ -382,7 +393,7 @@ void ui_bag_tab(struct pd_ui* ui, struct pd_canvas* c, const struct pd_game* g, 
     tabs(ui, c, p, &v, MARGIN, tabW - 4, sort ? sortY - 3 : bottom, panelX);
     if (sort) {
         // SORT: under the tabs, like the description bar's corner.
-        static const char* const SORTS[3] = { "DEFAULT", "NAME", "COUNT" };
+        static const char* const SORTS[3] = { "DEFAULT", "NAME", "QUANTITY" }; // QUANTITY: the app's COUNT is a tally
         int sy = sortY, sw = tabW - 4;
         pd_layered_two_tone(c, MARGIN, sy, sw, 22, 3, p->desc, p->descLayers, p->descFill, 0);
         const char* sortLabel = pd_tr(SORTS[ui->bagSort]);

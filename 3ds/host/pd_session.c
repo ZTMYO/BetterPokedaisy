@@ -4,6 +4,8 @@
 #include "../core/pd_tables.h"
 #include "../../linux/gb_field.h"
 #include "pd_mixer.h"
+#include "pd_rom_scan.h"
+#include "pd_writer.h"
 #include "../emu/pd_armgba.h"
 #include "../emu/pd_gpsp.h"
 
@@ -19,11 +21,12 @@
 
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gb/memory.h>
+#include <mgba/internal/gb/renderers/software.h>
 
-#include "../../app/src/main/cpp/pk_call.h"
-#include "../../app/src/main/cpp/pk_cheats.h"
-#include "../../app/src/main/cpp/pk_host.h"
-#include "../../app/src/main/cpp/pk_wide.h"
+#include "../../shared/src/commonMain/cpp/pk_call.h"
+#include "../../shared/src/commonMain/cpp/pk_cheats.h"
+#include "../../shared/src/commonMain/cpp/pk_host.h"
+#include "../../shared/src/commonMain/cpp/pk_wide.h"
 #include "../../linux/field_items.h"
 #include "../../linux/flash.h"
 #include "../../linux/tm_teach.h"
@@ -34,6 +37,7 @@
 #include "../core/pd_romart.h"
 #include "../core/pd_dex.h"
 #include "../core/pd_style.h"
+#include "../../shared/src/commonMain/cpp/pk_rom_touch.h"
 
 // What a save state keeps: the RTC, never the save data - loading one must not write an old copy over the save file
 // (CLAUDE.md: save files are sacred).
@@ -92,6 +96,7 @@ bool pd_session_read(void* ctx, uint32_t addr, void* out, size_t len) {
     }
     // ROM: pointers in RAM often lead into it (a map's layout).
     if (addr >= 0x08000000 && addr - 0x08000000 + len <= s->romSize) {
+        pk_rom_touch(s->rom + (addr - 0x08000000), len);
         memcpy(out, s->rom + (addr - 0x08000000), len);
         return true;
     }
@@ -118,6 +123,15 @@ bool pd_session_write(void* ctx, uint32_t addr, const void* data, size_t len) {
     return false;
 }
 
+// A box Pokémon dragged onto another slot: the game's own record moves, nothing goes through the party.
+static const char* session_box_move_to(void* ctx, int fromBox, int fromSlot, int toBox, int toSlot) {
+    struct pd_session* s = ctx;
+    if (!pd_boxes_move(&s->game, pd_session_read, pd_session_write, s, fromBox, fromSlot, toBox, toSlot))
+        return "The boxes have changed. Try again.";
+    pd_boxes_read(&s->boxes, &s->game, pd_session_read, s, s->ui.boxShown);
+    return NULL;
+}
+
 // --- REUSABLE TMS / INSTANT TEXT: the game's code patched in the cartridge, between frames, and put back when off ---
 
 static bool rom_write(struct pd_session* s, uint32_t addr, const uint8_t* data, int len) {
@@ -133,6 +147,7 @@ static bool rom_write(struct pd_session* s, uint32_t addr, const uint8_t* data, 
 static bool rom_patch(struct pd_session* s, const struct pd_rom_write* w, int n, bool on) {
     for (int i = 0; i < n; i++) {
         const uint8_t* now = s->rom + (w[i].addr - 0x08000000u);
+        pk_rom_touch(now, (size_t) w[i].len);
         if (memcmp(now, w[i].expect, (size_t) w[i].len) && memcmp(now, w[i].value, (size_t) w[i].len)) return false;
     }
     for (int i = 0; i < n; i++) rom_write(s, w[i].addr, on ? w[i].value : w[i].expect, w[i].len);
@@ -164,12 +179,7 @@ static void options_find(struct pd_session* s) {
         if (all && n) s->tmCount = pd_reusable_tm_at(s->rom, s->romSize, sites, (int) n, s->tmWrites);
     } else {
         s->tmCount = pd_reusable_tm_find(s->rom, s->romSize, s->tmWrites);
-        pd_romart_fact_set(&s->game, "tms", (uint32_t) s->tmCount);
-        for (int i = 0; i < s->tmCount; i++) {
-            char name[8];
-            snprintf(name, sizeof name, "tms%d", i);
-            pd_romart_fact_set(&s->game, name, s->tmWrites[i].addr - 6);
-        }
+        pd_tms_keep(&s->game, s->tmWrites, s->tmCount);
     }
     // Radical Red's, Unbound's and SoulGold's TMs never run out by themselves (ReusableTms.BUILT_IN): ON, greyed.
     bool builtIn = s->game.guide == PD_GUIDE_UNBOUND || s->game.guide == PD_GUIDE_RADICAL_RED ||
@@ -200,10 +210,14 @@ static void read_slot(struct pd_session* s, int slot) {
     struct stat st;
     out->used = !stat(path, &st);
     out->thumb = NULL;
+    thumb_path(path, thumb, sizeof(thumb));
+    if (pd_writer_has(path) || pd_writer_has(thumb)) {
+        pd_writer_drain();
+        out->used = !stat(path, &st);
+    }
     if (!out->used) return;
     struct tm* t = localtime(&st.st_mtime);
     if (t) strftime(out->when, sizeof(out->when), "%m-%d %H:%M", t);
-    thumb_path(path, thumb, sizeof(thumb));
     FILE* f = fopen(thumb, "rb");
     if (!f) return;
     size_t want = sizeof(s->thumbs[slot]);
@@ -219,29 +233,19 @@ static void undo_path(const struct pd_session* s, const char* name, char* vf, si
     snprintf(path, pathLen, "%s.%s", p, name);
 }
 
-static void copy_file(const char* from, const char* to) {
-    FILE* in = fopen(from, "rb");
-    if (!in) return;
-    FILE* out = fopen(to, "wb");
-    if (out) {
-        static uint8_t chunk[8192];
-        size_t n;
-        while ((n = fread(chunk, 1, sizeof(chunk), in)) > 0) fwrite(chunk, 1, n, out);
-        fclose(out);
-    }
-    fclose(in);
-}
+static bool write_mgba_state(struct pd_session* s, const char* path);
 
 bool pd_session_save_state(struct pd_session* s, int slot) {
+    bool wantUndo = false;
     {
         char vf0[512], path0[512], undoVf[512], undo[512];
         state_paths(s, slot, vf0, sizeof(vf0), path0, sizeof(path0));
         undo_path(s, "undosave", undoVf, sizeof(undoVf), undo, sizeof(undo));
         struct stat st;
+        // The slot's file goes aside as the undo by the writer's own job, in the same step as the new one comes in.
         if (!stat(path0, &st)) {
-            copy_file(path0, undo);
-            s->undoSaveSlot = slot;
-            s->host.undoSave = true;
+            pd_writer_aside_next(path0, undo);
+            wantUndo = true;
         }
     }
     char vfPath[512], path[512], thumb[520];
@@ -253,10 +257,12 @@ bool pd_session_save_state(struct pd_session* s, int slot) {
     } else if (pd_gpsp_is(s->core)) {
         ok = pd_gpsp_save_state(path);
     } else {
-        struct VFile* vf = VFileOpen(vfPath, O_CREAT | O_TRUNC | O_RDWR);
-        if (!vf) return false;
-        ok = mCoreSaveStateNamed(s->core, vf, STATE_FLAGS);
-        vf->close(vf);
+        ok = write_mgba_state(s, path);
+    }
+    pd_writer_aside_next(NULL, NULL);
+    if (ok && wantUndo) {
+        s->undoSaveSlot = slot;
+        s->host.undoSave = true;
     }
     uint32_t* px = s->thumbs[slot];
     unsigned gw = 240, gh = 160;
@@ -267,15 +273,45 @@ bool pd_session_save_state(struct pd_session* s, int slot) {
             px[y * PD_STATE_THUMB_W + x] = (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF);
         }
     }
-    thumb_path(path, thumb, sizeof(thumb));
-    FILE* f = fopen(thumb, "wb");
-    if (f) {
-        fwrite(px, 1, sizeof(s->thumbs[slot]), f);
-        fclose(f);
+    if (ok) {
+        // The files are on their way: the slot shows as saved now, its picture from memory.
+        thumb_path(path, thumb, sizeof(thumb));
+        uint8_t* copy = malloc(sizeof(s->thumbs[slot]));
+        if (copy) {
+            memcpy(copy, px, sizeof(s->thumbs[slot]));
+            pd_writer_write(thumb, copy, sizeof(s->thumbs[slot]), NULL);
+        }
+        struct pd_state_slot* out = &s->host.slots[slot];
+        time_t nowT = time(NULL);
+        struct tm* t = localtime(&nowT);
+        out->used = true;
+        if (t) strftime(out->when, sizeof(out->when), "%m-%d %H:%M", t);
+        out->thumb = copy ? px : NULL;
+    } else {
+        read_slot(s, slot);
     }
-    read_slot(s, slot);
     s->redraw = true;
     return ok;
+}
+
+// mGBA's state is made in memory and handed to the writer like the others.
+static bool write_mgba_state(struct pd_session* s, const char* path) {
+    struct VFile* vf = VFileMemChunk(NULL, 0);
+    if (!vf) return false;
+    bool ok = mCoreSaveStateNamed(s->core, vf, STATE_FLAGS);
+    ssize_t size = ok ? vf->size(vf) : 0;
+    uint8_t* buf = size > 0 ? malloc((size_t) size) : NULL;
+    if (buf) {
+        vf->seek(vf, 0, SEEK_SET);
+        if (vf->read(vf, buf, (size_t) size) != size) {
+            free(buf);
+            buf = NULL;
+        }
+    }
+    vf->close(vf);
+    if (!buf) return false;
+    pd_writer_write(path, buf, (size_t) size, NULL);
+    return true;
 }
 
 static void write_state(struct pd_session* s, const char* vfPath, const char* path) {
@@ -288,11 +324,9 @@ static void write_state(struct pd_session* s, const char* vfPath, const char* pa
         pd_gpsp_save_state(path);
         return;
     }
-    struct VFile* vf = VFileOpen(vfPath, O_CREAT | O_TRUNC | O_RDWR);
-    if (!vf) return;
+    (void) vfPath;
     pd_mixer_release(s->core);
-    mCoreSaveStateNamed(s->core, vf, STATE_FLAGS);
-    vf->close(vf);
+    write_mgba_state(s, path);
 }
 
 bool pd_session_undo_save(struct pd_session* s) {
@@ -300,7 +334,7 @@ bool pd_session_undo_save(struct pd_session* s) {
     char vf[512], path[512], undo[512], undoVf[512];
     state_paths(s, s->undoSaveSlot, vf, sizeof(vf), path, sizeof(path));
     undo_path(s, "undosave", undoVf, sizeof(undoVf), undo, sizeof(undo));
-    copy_file(undo, path);
+    pd_writer_rename(undo, path);
     read_slot(s, s->undoSaveSlot);
     s->undoSaveSlot = -1;
     // The HUD: the 3DS's compact one, no buttons (the top screen has no touch; X opens the companion).
@@ -327,6 +361,7 @@ static bool load_state_file(struct pd_session* s, const char* vfPath, const char
         else if (r == PD_GPSP_STATE_BAD) pd_session_show(s, "THAT STATE DIDN'T LOAD");
         return r == PD_GPSP_STATE_OK;
     }
+    if (pd_writer_has(path)) pd_writer_drain();
     struct VFile* vf = VFileOpen(vfPath, O_RDONLY);
     if (!vf) return false;
     bool ok = mCoreLoadStateNamed(s->core, vf, STATE_FLAGS);
@@ -433,7 +468,11 @@ static void cheats_load(struct pd_session* s) {
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (n > 0 && n < (1 << 20) && (s->cheatText = malloc((size_t) n + 1))) {
-        s->cheatLen = fread(s->cheatText, 1, (size_t) n, f);
+        size_t got = fread(s->cheatText, 1, (size_t) n, f);
+        // A file typed on Windows ends its lines in CR LF, which mGBA's reader takes as part of a code.
+        s->cheatLen = 0;
+        for (size_t i = 0; i < got; i++)
+            if (s->cheatText[i] != '\r') s->cheatText[s->cheatLen++] = s->cheatText[i];
         s->cheatText[s->cheatLen] = 0;
         s->host.hasCheats = true;
     }
@@ -597,7 +636,7 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
     s->prof.startSteps = 0;
     uint64_t markAt = files->clock ? files->clock() : 0;
 #define START_MARK(name) do { \
-        if (files->clock && s->prof.startSteps < 16) { \
+        if (files->clock && s->prof.startSteps < 20) { \
             uint64_t t = files->clock(); \
             s->prof.startName[s->prof.startSteps] = name; \
             s->prof.startTicks[s->prof.startSteps++] = t - markAt; \
@@ -606,7 +645,6 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
     } while (0)
     bool gba = core->platform(core) == mPLATFORM_GBA;
     if (gba) {
-        pd_mixer_attach(core);
         s->ewram = core->getMemoryBlock(core, 0x02, &s->ewramSize);
         s->iwram = core->getMemoryBlock(core, 0x03, &s->iwramSize);
     }
@@ -618,13 +656,38 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
     s->game.romSize = s->game.rom ? romSize : 0;
     s->rom = s->game.rom;
     s->romSize = s->game.romSize;
+    // A game's first start: every search of the whole ROM below, its SHA-1 and its CRC32 in one pass; nothing after.
+    if (gba) {
+        uint32_t crc = pd_rom_scan(&s->game, pd_gpsp_is(core), files->romAhead);
+        if (crc && pd_gpsp_is(core)) pd_gpsp_set_crc(crc);
+        START_MARK("one pass");
+    }
+    core->checksum(core, &s->romCrc, mCHECKSUM_CRC32);
+    START_MARK("crc");
     // Which game this is, by its SHA-1 (a hack gets its own config, gamedata's; the app's look for it, pd_games_gen.c).
     pd_game_identify(&s->game);
     START_MARK("identify");
     if (gba) {
+        // Its passes kept per ROM after the first (up to 8 MB into a hack; an Old 3DS's 64 MB mode reads those from the
+        // SD card piece by piece).
+        uint32_t found[3];
+        bool known = pd_romart_fact_get(&s->game, "mixer", &found[0]) && pd_romart_fact_get(&s->game, "mixstock", &found[1]) &&
+                     pd_romart_fact_get(&s->game, "mixhq", &found[2]);
+        // Kept as none (no mixer PokeDaisy replaces): nothing to hook, no pass. Kept but not where it was (the file
+        // changed under the same hash's name): found again.
+        bool none = known && (!found[0] || (!found[1] && !found[2]));
+        if (!pd_mixer_attach_kept(core, found, known) && known && !none) pd_mixer_attach_kept(core, found, known = false);
+        if (!known) {
+            pd_romart_fact_set(&s->game, "mixer", found[0]);
+            pd_romart_fact_set(&s->game, "mixstock", found[1]);
+            pd_romart_fact_set(&s->game, "mixhq", found[2]);
+        }
+        START_MARK("mixer");
+    }
+    if (gba) {
         pd_romart_scan(&s->game);
         START_MARK("romart");
-        pd_map_art(&s->game);
+        if (!s->game.blocked) pd_map_art(&s->game);
         START_MARK("map art");
         pk_rest_reset();
         // After the SHA-1 above: this changes the ROM in memory (pd_armgba.h).
@@ -638,6 +701,11 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
                 pd_romart_fact_set(&s->game, "flash1", (uint32_t) start);
                 pd_romart_fact_set(&s->game, "flash2", (uint32_t) stop);
             }
+            // The Wireless Adapter check's place, kept the same way.
+            bool keptCheck = pd_romart_fact_get(&s->game, "rfucheck", &a);
+            long check = keptCheck ? (long) (int32_t) a : -2;
+            pd_armgba_fast_adapter_check(&check);
+            if (!keptCheck) pd_romart_fact_set(&s->game, "rfucheck", (uint32_t) check);
         }
     }
 
@@ -654,15 +722,14 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
         for (int i = 0; i < PD_STATE_SLOTS; i++) read_slot(s, i);
 
     START_MARK("state slots");
-    core->checksum(core, &s->romCrc, mCHECKSUM_CRC32);
-    START_MARK("crc");
     cheats_load(s);
-    s->wideKnown = pk_wide_configure(s->romCrc) != 0;
+    const bool plain = s->game.blocked != NULL; // removed at its maker's request: the game alone (pd_blocked.h)
+    s->wideKnown = pk_wide_configure(plain ? 0 : s->romCrc) != 0;
     START_MARK("cheats+expand");
     pk_wide_cache(1);
     pk_wide_hole(1);
     pk_wide_later(1, files->wideJoin);
-    s->fieldKnown = gba && pk_field_configure(s->romCrc) != 0;
+    s->fieldKnown = gba && pk_field_configure(plain ? 0 : s->romCrc) != 0;
     // WILD ENCOUNTERS' switch: a pass over the ROM (~0.3 s of a 32 MB hack's start on a 3DS), kept per ROM after the first.
     s->wildSwitch = 0;
     if (s->fieldKnown && !pd_romart_fact_get(&s->game, "wild", &s->wildSwitch)) {
@@ -672,7 +739,13 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
     if (s->wildSwitch) pk_field_wild(s->wildSwitch, settings->wildOff);
     s->host.hasExpand = true;
     s->host.expandGame = s->wideKnown;
-    s->host.hasHud = true;
+    s->host.hasHud = !plain;
+    s->host.sideBarStyles = true;
+    unsigned gameW = 240, gameH = 160;
+    core->desiredVideoDimensions(core, &gameW, &gameH);
+    pd_top_wings_start(&s->wings, (int) gameW, (int) gameH);
+    s->ui.hudWingsOffered = s->wings.fits;
+    s->ui.barStyles = true;
     pd_font_size_set(1);
     s->host.hasPerf = true;
     s->host.fullSettings = true;
@@ -682,6 +755,20 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
     START_MARK("field+wild");
     options_find(s);
     options_sync(s);
+    // A hack's emulator self-test (Monomyth's) fails on gpSP's timing: skipped there, before the game's first frame.
+    // Its place kept per ROM (a pass over the whole ROM otherwise: ~1,000 SD card reads in the Old 3DS's 64 MB mode).
+    if (pd_gpsp_is(core) && gba && s->rom) {
+        struct pd_rom_write w[2];
+        uint32_t at = 0;
+        int n = 0;
+        if (pd_romart_fact_get(&s->game, "selftest", &at)) {
+            n = at ? pd_emu_selftest_at(s->rom, s->romSize, at, w) : 0;
+        } else {
+            n = pd_emu_selftest_find(s->rom, s->romSize, 0, w);
+            pd_romart_fact_set(&s->game, "selftest", n ? w[0].addr : 0);
+        }
+        if (n) rom_patch(s, w, n, true);
+    }
     s->tradeEvoOk = trade_evo_check(s);
     nuz_load(s);
     s->host.tradeEvoSupported = s->tradeEvoOk;
@@ -713,6 +800,8 @@ void pd_session_start(struct pd_session* s, struct mCore* core, const uint32_t* 
     if (s->itemsOk) pd_items_setup(cfg, s->rom, s->romSize);
     if (cfg && pd_boxes_supported(&s->game)) s->ui.boxes = &s->boxes;
     s->ui.boxMoves = s->ui.boxes && s->itemsOk && pd_box_moves_ok(cfg, s->game.entry ? s->game.entry->boxSwap : NULL, s->rom, s->romSize);
+    s->ui.boxMoveTo = session_box_move_to;
+    s->ui.boxMoveToCtx = s;
     s->ui.boxSummary = s->ui.boxSlot = -1;
     s->tmCfg = cfg && tm_supported(cfg, s->rom, s->romSize) ? cfg : NULL;
     s->tmStage = 0;
@@ -741,10 +830,19 @@ static bool in_battle(const struct pd_session* s) {
     return s->shown.inBattle || (s->wideKnown && pk_wide_scene() == PK_WIDE_SCENE_BATTLE_START);
 }
 
+bool pd_session_wings(const struct pd_session* s) {
+    return s->wings.fits && s->settings->hud && s->settings->hudLayout == PD_HUD_WINGS && s->game.cfg;
+}
+
+// VIEW's EXPAND in force: WINGS has the room beside the game while it's on.
+static int aspect_now(const struct pd_session* s) {
+    return pd_session_wings(s) ? PD_ASPECT_ORIGINAL : s->settings->aspect;
+}
+
 // EXPAND and ZOOM OUT give way to the whole screen, stretched, on the game's own menu screens (the title, CONTINUE, the
 // party, the bag ...): there's no map past them to show, and drawing their margins every frame cost the frame.
 static bool menu_screen(const struct pd_session* s) {
-    if (!s->wideKnown || s->settings->aspect == PD_ASPECT_ORIGINAL || s->flightState != PK_FLIGHT_IDLE || in_battle(s)) return false;
+    if (!s->wideKnown || aspect_now(s) == PD_ASPECT_ORIGINAL || s->flightState != PK_FLIGHT_IDLE || in_battle(s)) return false;
     int scene = pk_wide_scene();
     // OFF is a battle too: only with the battle flag read this very frame (the snapshot's comes later) saying it isn't. A
     // fade from a menu screen (the intro's, the title's to CONTINUE) stays one.
@@ -753,10 +851,11 @@ static bool menu_screen(const struct pd_session* s) {
 }
 
 int pd_session_screen(const struct pd_session* s) {
+    if (pd_session_wings(s)) return PD_SCREEN_PIXEL;
     // A Game Boy game keeps its shape on them (the screen's height, white bars beside: stretched, its letters went uneven).
     if (menu_screen(s)) return pd_session_game_boy(s) ? PD_SCREEN_SHARP : PD_SCREEN_STRETCH;
     int mode = s->settings->screenMode;
-    if (mode == PD_SCREEN_PIXEL && s->wideKnown && s->settings->aspect != PD_ASPECT_ORIGINAL) mode = PD_SCREEN_SHARP_125;
+    if (mode == PD_SCREEN_PIXEL && s->wideKnown && aspect_now(s) != PD_ASPECT_ORIGINAL) mode = PD_SCREEN_SHARP_125;
     if (mode != PD_SCREEN_STRETCH && in_battle(s)) mode = PD_SCREEN_SHARP;
     return mode;
 }
@@ -833,10 +932,10 @@ void pd_session_wide_finish(void) {
 static void wide_tick(struct pd_session* s, bool skip) {
     s->wideReady = false;
     if (!s->wideKnown) return;
-    pk_wide_lines(s->settings->aspect != PD_ASPECT_ORIGINAL);
+    pk_wide_lines(aspect_now(s) != PD_ASPECT_ORIGINAL);
     // Nothing past the picture, so only the scene is wanted (FLY's "on the field"): a look every few frames. Every frame
     // took 7 ms of a New 3DS's 16.7, and with the game's own 9 that's one refresh too many.
-    bool original = s->settings->aspect == PD_ASPECT_ORIGINAL;
+    bool original = aspect_now(s) == PD_ASPECT_ORIGINAL;
     if (original && s->frame % ORIGINAL_SCENE_EVERY) return;
     bool menu = !original && menu_screen(s);
     s->menuLatched = menu;
@@ -862,8 +961,8 @@ static void wide_tick(struct pd_session* s, bool skip) {
     }
     // A flight's controls are held (the map's sign as it crosses): no pull-in for that. The scenic FLY is shown zoomed out.
     bool flying = s->flightState != PK_FLIGHT_IDLE;
-    int aspect = s->settings->aspect == PD_ASPECT_ZOOM_OUT && (in_battle(s) || (s->settings->autoZoom && !flying &&
-        pk_wide_scene() != PK_WIDE_SCENE_FIELD)) ? PD_ASPECT_EXPAND : s->settings->aspect;
+    int aspect = aspect_now(s) == PD_ASPECT_ZOOM_OUT && (in_battle(s) || (s->settings->autoZoom && !flying &&
+        pk_wide_scene() != PK_WIDE_SCENE_FIELD)) ? PD_ASPECT_EXPAND : aspect_now(s);
     if (s->scenic && flying && aspect == PD_ASPECT_EXPAND) aspect = PD_ASPECT_ZOOM_OUT;
     wide_window(s, aspect, &s->wideW, &s->wideH);
     struct PkWideView v = { (fw - s->wideW) / 2, (fh - s->wideH) / 2, s->wideW, s->wideH };
@@ -931,7 +1030,7 @@ void pd_session_run_frame(struct pd_session* s, uint32_t playerKeys, bool last) 
         s->nextVideo = NULL;
     }
     bool exclusive = false;
-    if (s->flightState != PK_FLIGHT_IDLE && (!s->wideKnown || s->settings->aspect == PD_ASPECT_ORIGINAL))
+    if (s->flightState != PK_FLIGHT_IDLE && (!s->wideKnown || aspect_now(s) == PD_ASPECT_ORIGINAL))
         playerKeys = flight_one_way(s, playerKeys);
     else
         s->flightKeysWas = playerKeys;
@@ -947,12 +1046,18 @@ void pd_session_run_frame(struct pd_session* s, uint32_t playerKeys, bool last) 
         s->gameKeyFrames--;
     }
     s->core->setKeys(s->core, keys);
-    // Fast-forward's frames that aren't shown: armGBA and gpSP needn't draw them.
+    // Fast-forward's frames that aren't shown, and those an Old 3DS catches up with, needn't be drawn.
     if (pd_armgba_is(s->core)) pd_armgba_skip_video(!last);
     else if (pd_gpsp_is(s->core)) {
         // The plan's undrawn frames, and the drawn one whose picture is collected later.
         pd_gpsp_skip_video(!last || s->drawPlan == PD_DRAW_SKIP || s->drawPlan == PD_DRAW_SKIP_LAST);
         if (last && s->drawPlan == PD_DRAW_LATE) pd_gpsp_draw_late();
+    } else if (s->core->platform(s->core) == mPLATFORM_GB) {
+        // mGBA counts one down at each frame's end and draws while none is left: this frame alone goes undrawn. Never
+        // while a Super Game Boy game hands over data: it goes as a picture, read from the lines as they're drawn.
+        struct GB* gb = s->core->board;
+        bool sgb = (gb->model & GB_MODEL_SGB) && ((struct GBVideoSoftwareRenderer*) gb->video.renderer)->sgbCommandHeader;
+        gb->video.frameskipCounter = last || sgb ? 0 : 1;
     }
     uint64_t start = s->files.clock ? s->files.clock() : 0;
     s->core->runFrame(s->core);
@@ -1572,7 +1677,9 @@ static bool trade_evo_check(const struct pd_session* s) {
     const uint32_t fns[4] = { cfg->tradeEvoTarget, cfg->tradeEvoScene, cfg->tradeEvoReturn, cfg->tradeEvoLock };
     for (int i = 0; i < 4; i++) {
         uint32_t o = (fns[i] & ~1u) - 0x08000000u;
-        if (fns[i] < 0x08000000u || o + 32 > s->romSize || pd_crc32(s->rom + o, 32) != cfg->tradeEvoCrcs[i]) return false;
+        if (fns[i] < 0x08000000u || o + 32 > s->romSize) return false;
+        pk_rom_touch(s->rom + o, 32);
+        if (pd_crc32(s->rom + o, 32) != cfg->tradeEvoCrcs[i]) return false;
     }
     return true;
 }
@@ -1798,8 +1905,9 @@ static void overlay_update(struct pd_session* s) {
         flySettings.hudHidden = ~(1 << PD_HUD_MAP);
         hudSettings = &flySettings;
     }
-    bool hud = !s->quickOpen && s->settings->hud && s->game.cfg && (s->hudFieldFrames >= HUD_AFTER_FRAMES || flying);
-    if (hud) {
+    bool wings = pd_session_wings(s);
+    bool hud = !wings && !s->quickOpen && s->settings->hud && s->game.cfg && (s->hudFieldFrames >= HUD_AFTER_FRAMES || flying);
+    if (hud || wings) {
         int steps = repel_steps(s->core, s->game.cfg);
         if (steps <= 0) s->hud.repelFull = 0;
         else if (!s->hud.repelFull || steps > s->hud.repelFull) s->hud.repelFull = hud_repel_full(steps);
@@ -1809,7 +1917,7 @@ static void overlay_update(struct pd_session* s) {
     unsigned gw = 240, gh = 160;
     s->core->desiredVideoDimensions(s->core, &gw, &gh);
     int mode = pd_session_screen(s);
-    bool wide = s->wideKnown && s->settings->aspect != PD_ASPECT_ORIGINAL, pixel = mode == PD_SCREEN_PIXEL;
+    bool wide = s->wideKnown && aspect_now(s) != PD_ASPECT_ORIGINAL, pixel = mode == PD_SCREEN_PIXEL;
     bool mid = mode == PD_SCREEN_SHARP_125;
     int picture = mode == PD_SCREEN_STRETCH || wide ? PD_TOP_W : pixel ? (int) gw : mid ? (int) gw * 5 / 4 : (int) gw * PD_TOP_H / (int) gh;
     int pictureH = wide ? PD_TOP_H : pixel ? (int) gh : mid ? (int) gh * 5 / 4 : PD_TOP_H;
@@ -1820,6 +1928,18 @@ static void overlay_update(struct pd_session* s) {
     static const uint8_t BOB[58] = { 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2,
                                      1, 1, 1, 1, 1, 0 };
     int bob = BOB[s->frame % 58];
+    // The HUD, the wings and the QUICK MENU are drawn in the app's own font in every game, as the app's are (outside the
+    // companion, a Game Boy game's letters on the see-through glass came out heavy).
+    const struct pd_glyph* gameFont;
+    int gameFontCount;
+    pd_font_get(&gameFont, &gameFontCount);
+    if (wings) {
+        struct pd_wings_info info = { .repelSteps = s->hud.repel, .huntCount = s->hud.hunting ? s->hud.huntCount : -1 };
+        pd_font_set(NULL, 0);
+        pd_font_size_set(1);
+        pd_top_wings_tick(&s->wings, &s->game, &s->shown, &info);
+        pd_font_set(gameFont, gameFontCount);
+    }
     if (s->ui.keyFocus && s->stripeIn < STRIPE_SLIDE) s->stripeIn++;
     uint32_t key = 0x811C9DC5u;
     if (s->quickOpen) {
@@ -1830,6 +1950,7 @@ static void overlay_update(struct pd_session* s) {
         key ^= hud_key(&s->game, &s->shown, &s->hud, hudSettings) ^ (flying ? 0x5A5Au : 0);
     }
     key = key * 31 + (uint32_t) picture;
+    if (wings) key = key * 31 + s->wings.serial + 1;
     if (s->ui.keyFocus) key = key * 31 + 0x9E37u + (uint32_t) (bob * 16 + s->stripeIn);
     for (const char* p = s->noticeFrames > 0 ? s->notice : ""; *p; p++) key = key * 33 + (uint8_t) *p;
     if (key == s->overlayKey) return;
@@ -1837,18 +1958,15 @@ static void overlay_update(struct pd_session* s) {
     s->overlayDirty = true;
     s->overlayDim = s->quickOpen;
     overlay_clear();
-    s->overlayShown = false;
-    // The HUD and the QUICK MENU are drawn in the app's own font in every game, as the app's are (outside the companion, a
-    // Game Boy game's letters on the see-through glass came out heavy).
-    const struct pd_glyph* gameFont;
-    int gameFontCount;
-    pd_font_get(&gameFont, &gameFontCount);
+    s->overlayShown = wings;
+    if (wings && !s->quickOpen) pd_top_wings_put(&s->wings, overlayPx, QUICK_CLEAR, false);
     pd_font_set(NULL, 0);
     pd_font_size_set(1);
     if (s->quickOpen) {
         if (s->flyList) quick_list_draw(&c, "FLY", s->flyNames, s->flyTargets.count, s->flySel, s->settings->hudLook);
         else if (s->repelList) quick_list_draw(&c, "REPEL", s->repelNames, s->repelKindCount, s->repelSel, s->settings->hudLook);
         else quick_draw(&c, &s->game, s->quick, s->quickCount, s->quickSel, s->settings->hudLook);
+        if (wings) pd_top_wings_put(&s->wings, overlayPx, QUICK_CLEAR, true);
         s->overlayShown = true;
     } else if (hud) {
         s->hud.compact = s->hud.noButtons = true;
@@ -1882,7 +2000,7 @@ void pd_session_tick(struct pd_session* s, const struct pd_input* in, unsigned m
     s->companionMs += ms;
     quick_items(s);
     bool menuWasOpen = s->quickOpen;
-    if (in->quickMenu) {
+    if (in->quickMenu && !s->game.blocked) {
         s->quickOpen = !s->quickOpen;
         s->flyList = s->repelList = s->flyFromMap = false;
         s->flyAsk = 0;
@@ -1959,6 +2077,7 @@ bool pd_session_action(struct pd_session* s, enum pd_action action) {
         s->lastAspect = s->settings->aspect;
         options_sync(s);
         pd_look_apply(&s->game, s->settings);
+        pd_top_wings_stale(&s->wings);
         cheats_update(s);
         s->redraw = true;
         s->overlayDirty = true;

@@ -102,7 +102,12 @@ object Invented {
 
 /** The docs' party icon for [species]: an invented creature's sheet, relative to the render's assets folder. */
 fun creatureIcon(species: Int): String? =
-    System.getProperty("monIcons").orEmpty().takeIf { it.isNotBlank() }?.let { "$it/${Invented.creature(species)}.png" }
+    System.getProperty("monIcons").orEmpty().takeIf { it.isNotBlank() }?.let { "$it/${Invented.creature(species)}.png" }?.also { path ->
+        // The app only reads pictures it made from a ROM: these are handed to it.
+        if (com.pokedaisy.app.companion.ui.GameArt.peek(path) == null) java.io.File(path).takeIf { it.isFile }?.let {
+            com.pokedaisy.app.companion.ui.GameArt.put(path, com.pokedaisy.app.companion.ui.decodeImage(it.readBytes())!!)
+        }
+    }
 
 fun MoveView.disguised() = copy(name = Invented.move(name), vs = vs.map { it.copy(vsName = Invented.renamed(it.vsName)) })
 
@@ -241,7 +246,7 @@ fun docsCompanion(
     val content: @Composable () -> Unit = {
         CompanionScreen(
             sv, FakeSlots(), FakeSettings(true, oneTap = oneTap, style = style), FakeBattleInput(false), initialTab = tab, initialMonIndex = mon,
-            back = back, achievements = achievements, initialPopup = popup,
+            back = back, achievements = achievements, initialPopup = popup, quickActions = PreviewQuick(),
         )
     }
     content
@@ -269,6 +274,9 @@ fun docsShots(all: List<Shot>, bw: Int, bh: Int, bd: Float, tw: Int, th: Int, td
         "overlay-bezel" to "overlay-bezel",
         "settings-touch-phone" to "settings-touch-phone", "settings-touch-edit" to "settings-touch-edit",
         "settings-folders-backups" to "settings-folders-backups",
+        // CUSTOMIZE: the wizard (two screens: its preview on the other one), the preview, the one-screen split, setup's step.
+        "customize-colors" to "customize-wizard", "customize-bottom-tabbar" to "customize-preview",
+        "customize-side-tabbar" to "customize-one-screen", "setup-look" to "setup-look",
     )
     val byName = all.associateBy { it.name }
     val top = reuse.mapNotNull { (from, to) ->
@@ -294,6 +302,11 @@ fun docsShots(all: List<Shot>, bw: Int, bh: Int, bd: Float, tw: Int, th: Int, td
             trainer().let { s -> s.copy(party = s.party.mapIndexed { i, m -> m.copy(personality = 0x1000L + i, hp = if (i == 1) 0 else m.hp) }) }
         }) { onNodeWithText("POKéMON").performClick() },
         Shot("companion-map", bw, bh, bd, docsCompanion("MAP")),
+        // THEME > NAVIGATOR: its tab bar of coloured keys on the dark dock, its plum bands.
+        Shot("companion-theme-navigator", bw, bh, bd, {
+            wearPreviewTheme(themeNamed("NAVIGATOR"))
+            docsCompanion("SETTINGS")()
+        }),
         Shot("companion-guide", bw, bh, bd, {
             val content: @Composable () -> Unit = {
                 AppTheme {
@@ -307,6 +320,10 @@ fun docsShots(all: List<Shot>, bw: Int, bh: Int, bd: Float, tw: Int, th: Int, td
             content
         }) { onNodeWithText("Running").performClick(); onNodeWithText("Running").performClick() },
         Shot("companion-states", bw, bh, bd, docsCompanion("STATES")),
+        // MISSIONS over an invented log (InventedMissions.kt): no place names, a checklist mission open.
+        Shot("companion-missions", bw, bh, bd, docsCompanion("MISSIONS", snap = { com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot().withBench(), mapsec = 0) })) {
+            onNodeWithText("Seed Collector").performClick()
+        },
         Shot("companion-achievements", bw, bh, bd, docsCompanion("ACHIEVEMENTS", achievements = DocsAchievements())),
         Shot("companion-achievement-popup", bw, bh, bd, docsCompanion(
             "PARTY", achievements = DocsAchievements(),
@@ -317,6 +334,11 @@ fun docsShots(all: List<Shot>, bw: Int, bh: Int, bd: Float, tw: Int, th: Int, td
         Shot("companion-settings-companion", bw, bh, bd, docsCompanion("SETTINGS")) { onNodeWithText("BATTLE STYLE").performScrollTo() },
         Shot("companion-settings-tabs", bw, bh, bd, docsCompanion("SETTINGS")) {
             onNodeWithText("TAB BAR").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // HOME: the cards and shortcuts; SETTINGS > HOME TAB.
+        Shot("companion-home", bw, bh, bd, docsCompanion("HOME", achievements = DocsAchievements())),
+        Shot("companion-settings-home", bw, bh, bd, docsCompanion("SETTINGS")) {
+            onNodeWithText("HOME TAB").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // MORE: the tabs off the bar as app icons (STATES, CHEEVOS and, with a card, CARD).
         Shot("companion-more", bw, bh, bd, docsCompanion("MORE", achievements = DocsAchievements())),

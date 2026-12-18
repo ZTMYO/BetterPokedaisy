@@ -19,9 +19,13 @@ object RomFolder {
     // A getter: ROM_EXTENSIONS follows the DS / Game Boy switches, which LibraryActivity sets after this object may load.
     private val EXTENSIONS get() = RomArchive.ROM_EXTENSIONS + RomArchive.EXTENSIONS +
         // 3DS carts (FeatureFlags.n3ds): played in place, never unpacked or copied.
-        (if (FeatureFlags.n3ds()) com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS else emptySet())
+        (if (FeatureFlags.n3ds()) com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS else emptySet()) +
+        // Wii discs (FeatureFlags.wii): played in place too.
+        (if (FeatureFlags.wii()) com.pokedaisy.app.wii.WiiDisc.EXTENSIONS else emptySet())
     /** A 3DS cart: up to 4 GB (Pokemon X is 2). */
     private const val MAX_3DS_ROM_BYTES = 4L shl 30
+    /** A Wii disc: up to a dual-layer disc's 8.5 GB (Battle Revolution's RVZ is 1). */
+    private const val MAX_WII_ROM_BYTES = 9L shl 30
     private const val MAX_ROM_BYTES = 32L shl 20
     /** A DS cart: 512 MB at most (Platinum and HeartGold are 128, Black 256). */
     private const val MAX_DS_ROM_BYTES = 512L shl 20
@@ -33,6 +37,7 @@ object RomFolder {
     /** A DS cart or an archive (which may hold one: GitHub #315, zipped DS games went missing) up to a DS cart's size. */
     private fun maxBytes(f: File): Long =
         if (f.extension.lowercase() in com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS) MAX_3DS_ROM_BYTES
+        else if (f.extension.lowercase() in com.pokedaisy.app.wii.WiiDisc.EXTENSIONS) MAX_WII_ROM_BYTES
         else if (f.name.endsWith(".nds", ignoreCase = true) || RomArchive.isArchive(f)) MAX_DS_ROM_BYTES else MAX_ROM_BYTES
 
     /** [partial]: read through a PARTIAL best-effort match ([CompanionSupport.Verdict.PARTIAL]) - listed, tagged. */
@@ -41,17 +46,52 @@ object RomFolder {
     private class Entry(
         val size: Long, val modified: Long, val supported: Boolean,
         val partial: Boolean = false, val matched: Boolean = false, val tryable: Boolean = false, val pokemon: Boolean = false,
-        /** Written before TRYABLE existed ("0"): checked again once. */
+        /** An answer that may have changed (a best effort match or a game kit added or dropped, an app update that reads more
+         * games; "0", from before TRYABLE existed): read again by the next scan, listed as it was until then ("?" after it). */
         val legacy: Boolean = false,
         /** A game on [com.pokedaisy.app.companion.data.BlockedGames]' list: its BLOCKED tag (written "B" while it plays
          * anyway, "X" while it's kept off). */
         val blocked: Boolean = false,
+        /** Read through a game kit ([CompanionSupport.Verdict.KIT]): supported, its KIT tag ("K"; an official one's "O"). */
+        val kit: Boolean = false,
+        val officialKit: Boolean = false,
     ) {
-        val listed get() = supported || partial || tryable || pokemon
+        // A blocked game is listed too, BLOCKED over its name: it still plays as a plain game, and its saves and
+        // backups stay in reach. Left out ("X"), it vanished from a linked folder (Discord / Reddit, 2026-12-03: a
+        // Recharged Yellow player couldn't find the game or its save and lost the run in another emulator).
+        val listed get() = supported || partial || tryable || pokemon || blocked
+
+        /** This answer, to be read again by the next scan. */
+        fun again() = Entry(size, modified, supported, partial, matched, tryable, pokemon, legacy = true, blocked = blocked, kit = kit, officialKit = officialKit)
     }
+
+    /**
+     * [entries] with every answer but the ones [stands] picks set to be read again. They keep their place in the library
+     * meanwhile: they used to be dropped, so one game getting its best effort match took every game that wasn't fully
+     * supported out of the library until a scan had hashed them all again (Discord, 2026-12-14).
+     */
+    private fun recheck(entries: Map<String, Entry>, stands: (Entry) -> Boolean): Map<String, Entry> =
+        entries.mapValues { (_, e) -> if (e.legacy || stands(e)) e else e.again() }
+
+    /**
+     * [f]'s answer, never a lasting "not a game" for a file that couldn't be read just now (a card waking up, a permission not
+     * there yet): that was kept by its size and date, so the game stayed out of the library for good. It keeps the answer it
+     * had ([before]), else its name's, and the next scan reads it again.
+     */
+    private fun answerFor(before: Entry?, size: Long, modified: Long, f: File): Entry {
+        val e = entryOf(size, modified, f)
+        return if (e.listed || canRead(f)) e else unread(before, size, modified, CompanionSupport.namedPokemon(f))
+    }
+
+    private fun unread(before: Entry?, size: Long, modified: Long, named: Boolean): Entry =
+        before?.takeIf { it.size == size && it.modified == modified }?.again()
+            ?: Entry(size, modified, false, pokemon = named, legacy = true)
+
+    private fun canRead(f: File): Boolean = runCatching { f.inputStream().use { it.read() >= 0 } }.getOrDefault(false)
 
     private fun entryOf(size: Long, modified: Long, f: File): Entry {
         val e = verdictEntry(size, modified, f)
+        if (e.kit) return e
         val blocked = runCatching { CompanionSupport.listed(f) }.getOrNull() != null
         return if (blocked) Entry(size, modified, e.supported, blocked = true) else e
     }
@@ -60,6 +100,8 @@ object RomFolder {
         when (runCatching { CompanionSupport.verdict(f) }.getOrDefault(CompanionSupport.Verdict.UNSUPPORTED)) {
             CompanionSupport.Verdict.SUPPORTED -> Entry(size, modified, true)
             CompanionSupport.Verdict.MATCHED -> Entry(size, modified, true, matched = true)
+            CompanionSupport.Verdict.KIT -> Entry(size, modified, true, kit = true)
+            CompanionSupport.Verdict.OFFICIAL_KIT -> Entry(size, modified, true, kit = true, officialKit = true)
             CompanionSupport.Verdict.PARTIAL -> Entry(size, modified, false, partial = true)
             CompanionSupport.Verdict.TRYABLE -> Entry(size, modified, false, tryable = true)
             CompanionSupport.Verdict.UNSUPPORTED ->
@@ -76,33 +118,53 @@ object RomFolder {
         // Only a listed copy stands in for the linked file: a hidden one used to hide that file too.
         val names = imported.mapTo(HashSet()) { it.name }
         val linked = found(context, prefs).filter { it.name !in names }
-        return (imported + linked)
-            .sortedWith(byLabel(context, prefs))
+        return (imported + linked).sortedByLabel(context, prefs)
     }
 
     /** The hidden ROMs that are still there to show again (imported or in a linked folder). */
     fun hiddenRoms(context: Context, prefs: Prefs): List<File> =
-        prefs.hiddenRoms.map(::File).filter { it.isFile }.sortedWith(byLabel(context, prefs))
+        prefs.hiddenRoms.map(::File).filter { it.isFile }.sortedByLabel(context, prefs)
 
-    /** Alphabetical by the library's names, accents aside ("Pokemon" next to "Pokémon"). */
-    private fun byLabel(context: Context, prefs: Prefs): Comparator<File> {
+    /** Alphabetical by the library's names, accents aside ("Pokemon" next to "Pokémon"). Each name is looked up once (a
+     * comparator asking for both sides' names did it n log n times, two file stats each). */
+    private fun List<File>.sortedByLabel(context: Context, prefs: Prefs): List<File> {
         val collator = java.text.Collator.getInstance().apply { strength = java.text.Collator.PRIMARY }
-        return compareBy(collator) { GameTitles.label(context, prefs, it) }
+        return map { it to collator.getCollationKey(GameTitles.label(context, prefs, it)) }.sortedBy { it.second }.map { it.first }
     }
 
     private fun importedRoms(context: Context): List<File> =
-        File(context.getExternalFilesDir(null), "roms").listFiles { f ->
-            f.isFile && f.name.substringAfterLast('.', "").lowercase() in EXTENSIONS
+        File(AppStorage.root(context), "roms").listFiles { f ->
+            f.isFile && listsName(f.name)
         }?.toList().orEmpty()
+
+    /**
+     * Whether a file called [name] can be a game the library lists: a ROM extension, and never a dot file - macOS leaves a
+     * "._<name>" beside every file it copies to a card (its metadata, a few KB), which read as an unsupported game.
+     */
+    internal fun listsName(name: String): Boolean =
+        !name.startsWith(".") && name.substringAfterLast('.', "").lowercase() in EXTENSIONS
 
     /** Supported, not hidden, still-present ROMs of the linked folders (or of [folder] alone), per the last scan. */
     fun found(context: Context, prefs: Prefs, folder: String? = null): List<File> {
         val roots = folder?.let(::listOf) ?: prefs.romsFolders
         if (roots.isEmpty()) return emptyList()
         val hidden = prefs.hiddenRoms
-        return load(context).filter { (path, e) -> e.listed && roots.any { under(path, it) } && path !in hidden }
-            .map { File(it.key) }.filter { it.isFile }
+        // A folder that's gone (an SD card taken out) is checked once, never each game in it: the library asks for this on
+        // the UI thread, and a stat per game on a slow card a scan was reading at full speed froze it (Crashlytics,
+        // 1.7.1-beta.2: an ANR on a SHARP phone, the scan hashing a hack). A file deleted by hand goes with the next scan.
+        return foundPaths(load(context).mapValues { it.value.listed }, roots, hidden) { File(it).isDirectory }.map(::File)
     }
+
+    /** [found]'s rule on the cache's (path to listed) answers: listed, under a linked folder that's [present] (asked once
+     * a folder), not hidden. */
+    internal fun foundPaths(listed: Map<String, Boolean>, roots: List<String>, hidden: Set<String>, present: (String) -> Boolean): List<String> {
+        val here = roots.filter(present)
+        return listed.filter { (path, ok) -> ok && here.any { under(path, it) } && path !in hidden }.keys.toList()
+    }
+
+    /** The size and date the last scan (or [checkImported]) saw [path] at, from the cache: no read of the file itself
+     * (the library's names, [GameTitles.title], ask for every game on the UI thread). Null for a file it doesn't know. */
+    fun scannedStat(context: Context, path: String): Pair<Long, Long>? = load(context)[path]?.let { it.size to it.modified }
 
     /** Every ROM file the app knows, whatever its verdict: imported ones and the linked folders' from the last scan,
      * hidden ones too - where PATCH A ROM looks for a patch's base ROM ([RomPatcher.findBase]). Cheap, the cache only. */
@@ -115,6 +177,14 @@ object RomFolder {
     /** Whether [rom] came from a linked folder (the player's own file: HIDE only, no DELETE). */
     fun isLinked(prefs: Prefs, rom: File): Boolean =
         prefs.romsFolders.any { under(rom.absolutePath, it) }
+
+    /** Whether DELETE may take [rom] away: a file the app holds itself (added with +, in its own roms folder). A game a
+     * frontend opened, or one whose folder was just unlinked, is in no linked folder but still the player's own file. */
+    fun isImported(context: Context, prefs: Prefs, rom: File): Boolean =
+        heldByApp(rom.absolutePath, File(AppStorage.root(context), "roms").absolutePath, prefs.romsFolders)
+
+    internal fun heldByApp(path: String, importedDir: String, linked: List<String>): Boolean =
+        under(path, importedDir) && linked.none { under(path, it) }
 
     private fun under(path: String, root: String) = path.startsWith("$root/")
 
@@ -148,10 +218,13 @@ object RomFolder {
      * Walks the linked folders and checks every new or changed ROM file. Blocking
      * (may hash several 32 MB files) - never on the UI thread. [onProgress] gets
      * (checked, total) as it goes. A folder that can't be read (no All files
-     * access, SD card out) keeps its games from the scan before.
+     * access, SD card out) keeps its games from the scan before. [onSaved] runs (on the scan's thread) each time a long
+     * scan has saved what it checked so far, so the library can list those games before the scan ends.
      */
     @Synchronized
-    fun scan(context: Context, prefs: Prefs, onProgress: (Int, Int) -> Unit = { _, _ -> }): ScanResult {
+    fun scan(
+        context: Context, prefs: Prefs, onSaved: () -> Unit = {}, onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): ScanResult {
         val folders = prefs.romsFolders
         if (folders.isEmpty()) return ScanResult(emptyList(), 0, 0)
         val (roots, unreadable) = folders.map(::File).partition { it.listFiles() != null }
@@ -161,7 +234,7 @@ object RomFolder {
             root.walkTopDown().maxDepth(MAX_DEPTH)
                 .onEnter { it == root || !it.name.startsWith(".") }
                 .filter { f ->
-                    f.isFile && f.name.substringAfterLast('.', "").lowercase() in EXTENSIONS &&
+                    f.isFile && listsName(f.name) &&
                         f.length() in 0x200L..maxBytes(f)
                 }
                 .toList()
@@ -174,15 +247,19 @@ object RomFolder {
             val modified = f.lastModified()
             val cached = old[f.absolutePath]?.takeIf { it.size == size && it.modified == modified && !it.legacy }
             fresh[f.absolutePath] = cached
-                ?: entryOf(size, modified, f)
+                ?: answerFor(old[f.absolutePath], size, modified, f)
             // A long scan keeps what it has checked so far: closed halfway, the next one starts from there, and the
             // library lists the games already checked meanwhile.
             if (cached == null && System.nanoTime() - savedAt > PARTIAL_SAVE_NANOS) {
                 save(context, LinkedHashMap(old).apply { putAll(fresh) })
                 savedAt = System.nanoTime()
+                onSaved()
             }
             onProgress(i + 1, candidates.size)
         }
+        // For a bug report about games that went missing: what there was and what became of it, never a file's name.
+        android.util.Log.i(Diagnostics.TAG, "scan: " + summary(fresh.map { (path, e) -> path to line(path, e).substringAfterLast('\t') }) +
+            " | folders=${roots.size} unreadable=${unread.size} all files access=${StorageAccess.hasAllFilesAccess(context)}")
         // Imported ROMs' verdicts ([checkImported]) live in the same cache, and so do an unreadable folder's.
         for ((path, e) in old) if (roots.none { under(path, it.path) }) fresh.putIfAbsent(path, e)
         save(context, fresh)
@@ -208,11 +285,21 @@ object RomFolder {
             val size = f.length()
             val modified = f.lastModified()
             if (old[f.absolutePath]?.let { it.size == size && it.modified == modified && !it.legacy } == true) continue
-            fresh[f.absolutePath] = entryOf(size, modified, f)
+            fresh[f.absolutePath] = answerFor(old[f.absolutePath], size, modified, f)
             changed = true
         }
         if (changed) save(context, fresh)
     }
+
+    /** A scan's answers counted by file type ("nds 4: 3x1 1xU?"), for the log: the codes are [line]'s. */
+    internal fun summary(answers: List<Pair<String, String>>): String =
+        answers.groupBy { it.first.substringAfterLast('.', "").lowercase() }.toSortedMap().entries.joinToString(", ") { (ext, of) ->
+            "$ext ${of.size}: " + of.groupingBy { it.second }.eachCount().toSortedMap().entries.joinToString(" ") { (code, n) -> "${n}x$code" }
+        }.ifEmpty { "no games" }
+
+    /** The cache line a file that couldn't be read gets, for tests: [before] is its line from the scan before, if any. */
+    internal fun unreadLine(before: String?, path: String, size: Long, modified: Long, named: Boolean): String =
+        line(path, unread(before?.let { parseCache(listOf(SUPPORTED, BLOCKED, it)).values.single() }, size, modified, named))
 
     /** Paths the cache knows the second screen can't read - cheap, never reads a ROM. */
     fun unsupported(context: Context): Set<String> =
@@ -222,26 +309,46 @@ object RomFolder {
     fun blocked(context: Context): Set<String> =
         load(context).filterValues { it.blocked }.keys
 
+    /** Paths read through a game kit - the KIT tag. */
+    fun kits(context: Context): Set<String> =
+        load(context).filterValues { it.kit && !it.officialKit }.keys
+
+    /** Paths read through an official game kit - the OFFICIAL KIT tag. */
+    fun officialKits(context: Context): Set<String> =
+        load(context).filterValues { it.officialKit }.keys
+
+    /**
+     * The game kits changed (one added, turned off or deleted, GameKitFiles): every answer but the app's own SUPPORTED
+     * is read again on the next scan (a kit's game may now be one, or not any more). Blocking.
+     */
+    @Synchronized
+    fun forgetVerdicts(context: Context) {
+        save(context, recheck(load(context)) { it.supported && !it.kit && !it.matched })
+    }
+
     /** Paths read through a PARTIAL best-effort match - the PARTIALLY SUPPORTED tag. */
     fun partial(context: Context): Set<String> =
         load(context).filterValues { it.partial }.keys
 
     /**
      * A best-effort match was kept or forgotten ([com.pokedaisy.app.companion.data.BestEffortStore]):
-     * drop the cached verdicts that could change (all but SUPPORTED), so the next scan reads them again.
+     * the next scan reads the verdicts that could change (all but SUPPORTED) again.
      */
     @Synchronized
     fun forgetUnsupported(context: Context) {
-        val old = load(context)
-        val kept = old.filterValues { it.supported && !it.matched }
-        if (kept.size != old.size) save(context, kept)
+        save(context, recheck(load(context)) { it.supported && !it.matched })
     }
 
     /** Where best effort keeps its matches, and the verdicts to drop when one changes. Each activity's onCreate. */
     fun useBestEffortStore(context: Context) {
         val app = context.applicationContext
         com.pokedaisy.app.companion.data.BestEffortStore.dir = app.filesDir.toOkioPath()
-        com.pokedaisy.app.companion.data.BestEffortStore.onChanged = { forgetUnsupported(app) }
+        com.pokedaisy.app.companion.data.BestEffortStore.onChanged = {
+            // Never on the UI thread: a running scan holds the lock while it hashes ROMs (see [forgetLater]).
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                Thread({ runCatching { forgetUnsupported(app) } }, "pokedaisy-rom-forget").start()
+            } else forgetUnsupported(app)
+        }
     }
 
     /** [forget] on a thread of its own: a running [scan] holds the lock while it hashes ROMs, and REMOVE waiting for it
@@ -265,13 +372,22 @@ object RomFolder {
     /** Which games the companion supported when the cache was written ([CompanionSupport]'s sets, the retail dumps it
      * takes as retail and the DS carts by code and revision: a ROM it turned away before is checked again - a Black cart
      * linked before Black was supported stayed out of the library). */
-    private val SUPPORTED = "#supported\t" + Integer.toHexString(
+    internal val SUPPORTED_GAMES: List<String> =
         // "pokemon": the cache from before unsupported Pokémon games were listed ([Entry.pokemon]) read again once.
-        (listOf("pokemon") + TelemetrySampler.SUPPORTED_HACK_SHA1S.sorted() + TelemetrySampler.SUPPORTED_GB_SHA1S.sorted() +
+        listOf("pokemon") + TelemetrySampler.SUPPORTED_HACK_SHA1S.sorted() + TelemetrySampler.SUPPORTED_GB_SHA1S.sorted() +
             com.pokedaisy.app.companion.data.RETAIL_DUMPS.map { it.sha1 } +
             TelemetrySampler.NDS_GAMES.map { (code, rev) -> "$code:$rev" }.sorted() +
-            com.pokedaisy.app.companion.data.OriginHeartGold.V4_0_3_EN_RC8_SHA1).hashCode(),
-    )
+            com.pokedaisy.app.companion.data.OriginHeartGold.V4_0_3_EN_RC8_SHA1 +
+            // Hasep by its table (RomSupportClassifier), so a Hasep ROM turned away before is read again.
+            // Boundless Black 2's builds and the search for one the app doesn't know: turned away before, read again.
+            com.pokedaisy.app.companion.data.BoundlessBlack2.SUPPORT_STAMP +
+            "hasep:${com.pokedaisy.app.companion.data.HasepSymbols.FORMAT_VERSION}.${com.pokedaisy.app.companion.data.HasepSymbols.LAYOUT_VERSION}" +
+            // The 3DS carts and the Wii's: left out, Ultra Sun kept its NOT SUPPORTED tag after the update that added it
+            // (a player's report, 1.7.2-beta.1).
+            com.pokedaisy.app.n3ds.N3dsCart.SUPPORTED.map { "n3ds:$it" }.sorted() +
+            com.pokedaisy.app.wii.WiiDisc.SUPPORTED.map { "wii:$it" }.sorted()
+
+    private val SUPPORTED = "#supported\t" + Integer.toHexString(SUPPORTED_GAMES.hashCode())
 
     /** Which games were blocked when the cache was written ([com.pokedaisy.app.companion.data.BlockedGames]): a newly
      * blocked game may sit in it as SUPPORTED, so on a change every answer is read again (once, after that update). */
@@ -280,17 +396,37 @@ object RomFolder {
     private fun load(context: Context): Map<String, Entry> {
         val f = cacheFile(context)
         if (!f.isFile) return emptyMap()
-        return runCatching { parseCache(f.readLines()) }.getOrDefault(emptyMap())
+        // Read again only when the file (or what its answers depend on) changed: the library asked for it several times
+        // each time it came back, every time parsing the whole file on the UI thread.
+        val stamp = "${f.length()}:${f.lastModified()}:${com.pokedaisy.app.companion.kits.GameKitRegistry.enabled}:${com.pokedaisy.app.companion.data.BlockedGames.stamp}"
+        loaded?.takeIf { it.first == stamp }?.let { return it.second }
+        return runCatching { parseCache(f.readLines()) }.getOrDefault(emptyMap()).also { loaded = stamp to it }
     }
 
+    /** [load]'s last answer and the file stamp it was read at; [save] drops it (a rewrite within the clock's second keeps
+     * the time). */
+    @Volatile private var loaded: Pair<String, Map<String, Entry>>? = null
+
     /** The paths [load] keeps from a cache file's [lines], for tests: which answers stand after an app update. */
-    internal fun cachedPaths(lines: List<String>): Set<String> = parseCache(lines).keys
+    internal fun cachedPaths(lines: List<String>): Set<String> = parseCache(lines).filterValues { !it.legacy }.keys
+
+    /** A cache file's lines after a best effort match changed ([forgetUnsupported]), for tests. */
+    internal fun linesAfterMatchChange(lines: List<String>): List<String> =
+        recheck(parseCache(listOf(SUPPORTED, BLOCKED) + lines)) { it.supported && !it.matched }.map { (path, e) -> line(path, e) }
+
+    /** The paths a cache file's [lines] list in the library, after this version's header lines (tests). */
+    internal fun listedPaths(lines: List<String>): Set<String> =
+        parseCache(listOf(SUPPORTED, BLOCKED) + lines).filterValues { it.listed }.keys
+
+    /** [listedPaths] under the header lines the file has (tests: one an older version wrote). */
+    internal fun listedPathsAsWritten(lines: List<String>): Set<String> = parseCache(lines).filterValues { it.listed }.keys
 
     private fun parseCache(lines: List<String>): Map<String, Entry> {
-        // Written before a game got its companion (an app update): only SUPPORTED answers still stand.
+        // Written before a game got its companion (an app update): only SUPPORTED answers still stand, the rest are read
+        // again (and stay listed meanwhile: dropped, an updated library lost its hacks until the scan was through).
         val stale = SUPPORTED !in lines
         // Written before the blocked list changed (1.5.x's has no #blocked line at all): only a file the size of a blocked
-        // game is checked again. 1.6.0 dropped the whole cache here, and an updated library stood empty ("No ROMs yet")
+        // game is read again. 1.6.0 dropped the whole cache here, and an updated library stood empty ("No ROMs yet")
         // for the minutes a full rescan of a big folder took, from zero again if the app was closed meanwhile.
         val blockedStale = BLOCKED !in lines
         return lines.mapNotNull { line ->
@@ -298,25 +434,48 @@ object RomFolder {
             if (p.size != 4) return@mapNotNull null
             val size = p[1].toLongOrNull() ?: return@mapNotNull null
             val modified = p[2].toLongOrNull() ?: return@mapNotNull null
-            if (stale && p[3] != "1") return@mapNotNull null
-            if (blockedStale && com.pokedaisy.app.companion.data.BlockedGames.mayList(size)) return@mapNotNull null
+            val code = p[3].removeSuffix("?")
+            val again = code != p[3] || (stale && code != "1") ||
+                (blockedStale && com.pokedaisy.app.companion.data.BlockedGames.mayList(size))
+            // A kit's answer stands only while kits are read (their list changing has them read again: forgetVerdicts).
+            if ((code == "K" || code == "O") && !com.pokedaisy.app.companion.kits.GameKitRegistry.enabled) return@mapNotNull null
             // An archive listed as another Pokémon game ("N") before such a listing needed a ROM of ours inside it (a
             // zipped N64 game showed under GBA) is checked once more; one checked since is "Z".
-            val oldArchive = p[3] == "N" && RomArchive.isArchive(File(p[0]))
+            val oldArchive = code == "N" && RomArchive.isArchive(File(p[0]))
+            // A 3DS cart left out ("U") is read again: a Pokemon cart is listed by its header now (an encrypted dump
+            // went missing); its header is two small reads.
+            val unlisted3ds = code == "U" && p[0].substringAfterLast('.').lowercase() in com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS
             p[0] to Entry(
-                size, modified, p[3] == "1" || p[3] == "M" || p[3] == "B", partial = p[3] == "P", matched = p[3] == "M",
-                tryable = p[3] == "T", pokemon = p[3] == "N" || p[3] == "Z", legacy = p[3] == "0" || oldArchive,
-                blocked = p[3] == "B" || p[3] == "X",
+                size, modified, code == "1" || code == "M" || code == "B" || code == "K" || code == "O", partial = code == "P", matched = code == "M",
+                tryable = code == "T", pokemon = code == "N" || code == "Z", legacy = again || code == "0" || oldArchive || unlisted3ds,
+                blocked = code == "B" || code == "X", kit = code == "K" || code == "O", officialKit = code == "O",
             )
         }.toMap()
     }
 
+    /** One game's line in the cache file: its path, size, date and answer. */
+    private fun line(path: String, e: Entry): String {
+        val code = when {
+            e.blocked -> if (e.supported) "B" else "X"
+            e.officialKit -> "O"
+            e.kit -> "K"
+            e.matched -> "M"
+            e.supported -> "1"
+            e.partial -> "P"
+            e.tryable -> "T"
+            e.pokemon -> if (RomArchive.isArchive(File(path))) "Z" else "N"
+            else -> "U"
+        }
+        return "$path\t${e.size}\t${e.modified}\t$code${if (e.legacy) "?" else ""}"
+    }
+
     private fun save(context: Context, entries: Map<String, Entry>) {
+        loaded = null
         val f = cacheFile(context)
         val tmp = File(f.parentFile, "${f.name}.tmp")
         runCatching {
             tmp.writeText(SUPPORTED + "\n" + BLOCKED + "\n" + entries.entries.joinToString("") { (path, e) ->
-                "$path\t${e.size}\t${e.modified}\t${if (e.blocked) (if (e.supported) "B" else "X") else if (e.matched) "M" else if (e.supported) "1" else if (e.partial) "P" else if (e.tryable) "T" else if (e.pokemon) (if (RomArchive.isArchive(File(path))) "Z" else "N") else "U"}\n"
+                line(path, e) + "\n"
             })
             tmp.renameTo(f)
         }

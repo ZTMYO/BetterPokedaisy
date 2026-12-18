@@ -3,7 +3,7 @@ title: Troubleshooting and FAQ
 summary: Answers to the questions people ask most, from missing games and lost saves to silent music, achievements and what the app sends online.
 section: help
 order: 3
-keywords: [help, faq, problem, issue, bug, broken, fix, not working, missing, privacy, data, network, internet, offline, contact, report, discord, community, chat, support]
+keywords: [help, faq, white screen, encrypted, decrypted, decrypt, problem, issue, bug, broken, fix, not working, missing, privacy, data, network, internet, offline, contact, report, discord, community, chat, support, log, logs, logcat, diagnostics, bug report, report code]
 ---
 
 Something not working the way you expect? Start here. If your question isn't answered, see [the last section](#how-do-i-report-a-bug-or-ask-for-a-game) for how to reach us.
@@ -37,6 +37,24 @@ If it stays on LOADING:
 - Give it a moment longer. If something's wrong, a short message appears under LOADING after a while saying what it's waiting for.
 - Check the game is supported (see above). A game the companion can't read shows NOT SUPPORTED, not LOADING, once it's sure.
 
+## A DS game stays on a white screen
+
+The DS ROM is most likely still **encrypted**. Many DS dumps keep the start of the game's code encrypted, and PokeDaisy has no console BIOS or keys to decrypt it, so the game never gets going. When you start one from the library, PokeDaisy warns you first (`ENCRYPTED DS ROM`).
+
+Use a decrypted copy of your game instead: the usual DS ROM tools decrypt one in a moment, and every ROM hack comes decrypted already, which is why hacks play when the original game doesn't.
+
+On a Chromebook with an Intel or AMD processor, every DS game stayed on a white screen before version 1.7.1, while GBA games played. Update to 1.7.1 or newer.
+
+## A DS game stays on a black screen
+
+If PokeDaisy says `INCOMPLETE DS ROM` when you start it, the file is smaller than the game it holds: part of the game was cut off when it was copied or patched, and the game stops on a black screen once it needs that part. Get a complete copy of your game. A trimmed copy, cut to the end of the game's own data, plays fine and doesn't get this warning.
+
+## A 3DS game stops and says the graphics driver stopped it
+
+Sometimes your device's graphics driver gives up partway through a 3DS game. Before version 1.7.1 the whole app closed when that happened. Now the game stops and PokeDaisy says so, and you can open the game again from the library.
+
+Anything you saved inside the game is kept. Progress since your last in-game save or save state isn't, because the game's picture at that moment can't be trusted, so no resume state is made then. If it happens often in one place, try a lower `3DS RESOLUTION` (see [3DS games](3ds-games.md)).
+
 ## My saves didn't carry over after updating from an old version
 
 Early versions of PokeDaisy had a different app id (the name Android knows an app by). It changed twice, from `com.pokedaisey.PokeDaiseyApp` to `com.pokedaisey.app` and then to `com.pokedaisy.app`, when the "Daisey" misspelling was fixed. To Android each of those is a different app, so a version with a new id starts empty, and your old games, saves, states and settings stay where the old one left them.
@@ -51,6 +69,12 @@ They're not lost. To bring them over:
 If you kept your games in a linked ROMs folder and your saves in a folder of your own (like RetroArch's), there's nothing to copy: link the same folders again in Settings > `FOLDERS`.
 
 Once everything's there, you can uninstall the old app.
+
+## It says the game itself has crashed
+
+The message means the game's own code stopped, the way a cartridge can freeze, while PokeDaisy kept running. It's most common in ROM hacks and with cheat codes on. The game can't go on from there, so load a save state, or pick `RESTART GAME` in the companion's `SETTINGS` to start from your last save in the game. PokeDaisy never keeps a crashed game as the place to resume from. It can tell in GBA and DS games; the `DSPERATE` and `BANANADS` cores don't report it.
+
+If it happens at the same spot again, turn cheats off and try once more, then [send a bug report](#bug-reports) right after the message.
 
 ## My game didn't resume where I left it
 
@@ -70,9 +94,15 @@ That's `FF MUSIC` set to `STEADY` (the default) getting ready. Instead of speedi
 
 Play for a while and it fills in. If you'd rather always hear something, set `FF MUSIC` to `SPED-UP` (the game's own sound, faster) in either Settings screen. See [Fast-forward](fast-forward.md).
 
+## The music plays, but battle sounds and cries are gone
+
+The game is running faster than normal. Above `1×`, `FF MUSIC` on `STEADY` (the default) plays the song alone, without the game's own sounds. `GAME SPEED` is kept for each game, and the `SPEED CYCLE` hotkey changes it, so one press by mistake is enough to leave a game at `1.5×`.
+
+Set `GAME SPEED` back to `1×` in the companion's `SETTINGS`, and turn fast-forward off if it's on. To hear every sound at a higher speed, set `FF MUSIC` to `SPED-UP`.
+
 ## The game feels choppy or the device runs hot
 
-Turn on `FPS / CPU` (Settings, `SCREEN` group) to see what's going on. At normal speed it should read about 60. Tap the readout for more detail, including late frames, audio underruns, battery temperature and whether the device is throttling.
+Turn on `FPS / CPU` (Settings, `GAME SCREEN` group) to see what's going on. At normal speed it should read about 60. Tap the readout for more detail, including late frames, audio underruns, battery temperature and whether the device is throttling.
 
 If it's below 60 or stutters:
 
@@ -87,7 +117,7 @@ If it reads 60 but movement still looks uneven, look at the `SCREEN` line in the
 
 If it stays on `TIMER`, tell us your device on the [feedback page](https://pokedaisy.com/feedback/) along with what the line says.
 
-If the picture runs fine but your buttons react late, for example nothing happens for a moment after `FIGHT`, set `LIGHT COMPANION` to `ON` (Settings, `SCREEN` group, `DISPLAY OPTIONS`). See [Light companion](screen.md#light-companion-for-slow-devices).
+If the picture runs fine but your buttons react late, for example nothing happens for a moment after `FIGHT`, set `LIGHT COMPANION` to `ON` (Settings, `GAME SCREEN` group, `DISPLAY OPTIONS`). See [Light companion](screen.md#light-companion-for-slow-devices).
 
 ## Achievements won't unlock
 
@@ -108,34 +138,71 @@ When PokeDaisy finds a new version, it downloads it and opens Android's installe
 - **Allow installing apps.** The first time, Android asks you to let PokeDaisy install apps ("Install unknown apps"). Allow it, then go back and tap the update again. A download that already finished is reused, so it won't download again.
 - **Same signer, newer version.** Android only installs an update over the app you have if both come from the same place. If you built PokeDaisy yourself or installed a copy from somewhere else, the official update won't go over it. You'd have to uninstall first, and uninstalling deletes everything in PokeDaisy's own folder, so copy your `saves` (and `roms`, if you imported games) out of `Android/data/com.ztmyo.betterpokedaisy/files/` before you do.
 
-You can always get the newest version by hand from the [releases page](https://github.com/lidor30/pokedaisy/releases/latest), and check for one any time with Settings > `VERSION`.
+You can always get the newest version by hand from the [download page](https://pokedaisy.com/#download), and check for one any time with Settings > `VERSION`.
 
 ## The companion is on the wrong screen
 
-On a device whose main display is the bottom one, the game ends up on the bottom and the companion on top. Turn on `SWAP SCREENS` (Settings, `SCREEN` group, on either screen) and they trade places. See [Devices](devices.md).
+On a device whose main display is the bottom one, the game ends up on the bottom and the companion on top. Turn on `SWAP SCREENS` (Settings, `SCREENS` group, on either screen) and they trade places. See [Devices](devices.md).
 
 If the companion has disappeared from its screen entirely, you may have tapped `CLOSE COMPANION`. Tap the game, then press BACK to bring it back.
 
 ## What does PokeDaisy send over the internet?
 
-PokeDaisy has no accounts of its own, no ads and no tracking. Your games and saves never leave your device. It only goes online for these:
+PokeDaisy has no ads and no tracking. Your games and saves never leave your device. It only goes online for these:
 
-- **Update check.** It asks GitHub for the newest release when you open the library (and when you tap `VERSION`), and downloads it only if you say so.
+- **Update check.** It asks PokeDaisy's website for the newest release when you open the library (and when you tap `VERSION`), and downloads it only if you say so.
 - **The manual.** `HELP` loads this manual from the PokeDaisy website and keeps a copy for reading offline.
 - **Cover art**, only if you add your own key under Settings > `COVER ART`: from SteamGridDB and RetroAchievements. To find a game's art, RetroAchievements is asked by the ROM's fingerprint (its MD5, or for a DS game the fingerprint RetroAchievements uses for DS carts), never the file.
+- **ScreenScraper**, only if you sign in: each game's name, size and fingerprints (CRC, MD5, SHA-1; on a computer the SHA-1 alone), to find its media, sent with your screenscraper.fr username and password.
 - **RetroAchievements**, only if you sign in. Opening a game's `INFO` in the library also asks RetroAchievements whether there's an achievement set for that ROM, by its fingerprint.
-- **Crash reports**, only if you turn `CRASH REPORTS` on (it's off until you do; the app asks once, after a few days). A report holds the device model, Android version and where the app crashed.
+- **Crash reports**, only if you turn `CRASH REPORTS` on (it's off until you do; the app asks once, after a few days). A report holds the device model, the Android or iOS version, the game that was open and where the app crashed.
+- **Bug reports**, only when you tap `SEND` in `SEND A BUG REPORT` (on Steam Deck, Linux, Windows and Mac, when you say yes to it, or after a crash with `CRASH REPORTS` on `ALWAYS`): the report described in [Bug reports](#bug-reports), kept 90 days.
 - **Sharing a best effort match**, only if you tap `SHARE` when asked. The window lists every value sent: the ROM's SHA-1, size, game code and revision, the game it was read as and how well, and the app version. No file name, account or device details.
 
 The play time the library uses to ask for support once ([Supporting PokeDaisy](library.md#supporting-pokedaisy)) never leaves your device either.
+
+On the PokeDaisy website: the ROM check reads your file in your browser and never uploads it. The site counts visits and downloads anonymously, with no cookies, accounts or ads. The feedback form stores what you write, and a way to reach you only if you give one, so the developer can read it and answer. Nobody else can read it back, and your contact is never posted anywhere.
 
 `ASK FOR SUPPORT` doesn't send anything by itself: it opens the game request form in your browser, which you can read before you send it.
 
 ## How do I report a bug or ask for a game?
 
+- **Something went wrong in the app?** Open Settings > `SEND A BUG REPORT` (on the top screen, or in the companion's `SETTINGS` while you play), pick what went wrong and tap `SEND`. You get a short code like `PD-7KQ3MX`, already copied: paste it in your message on Discord or in the bug form on the feedback page, with what happened. See [Bug reports](#bug-reports) for what a report holds.
 - **Want help, or not sure it's a bug?** Ask on [PokeDaisy's Discord](https://discord.gg/vcmyKZZV5q) (Settings > `DISCORD` opens it). It's also the place for ideas and a chat.
-- **No GitHub account?** Use the [feedback page](https://pokedaisy.com/feedback/) for bug reports, game requests and ideas.
-- **On GitHub:** report a bug in [Issues](https://github.com/lidor30/pokedaisy/issues). Ask for a game in [Game requests](https://github.com/lidor30/pokedaisy/discussions/categories/game-requests) and share an idea in [Ideas](https://github.com/lidor30/pokedaisy/discussions/categories/ideas), where you can also upvote other people's.
+- **Report a bug, ask for a game or share an idea** on the [feedback page](https://pokedaisy.com/feedback/). No account needed.
+- **Want a game supported?** See if it's on the [game requests](https://pokedaisy.com/game-requests/) first and upvote it there: the games with the most votes, from the site, the request form, Discord, GitHub, GitLab and Reddit together, come first. No account needed, one vote per game.
 - **For a game the companion doesn't read,** `ASK FOR SUPPORT` on the companion's NOT SUPPORTED page (or in the game's library `INFO`) fills in the details we need.
 
 For a bug, it helps a lot to say which device you have, which game and version, what you did and what happened instead. Never attach a ROM: a file name and the SHA-1 from the game's `INFO` are enough.
+
+## Bug reports
+
+PokeDaisy keeps a log of what it does while you play: which game started, the settings it used, how fast frames went, and any errors. It stays on your device, the newest few sessions only, until you send it. Settings > `SEND A BUG REPORT` turns it into a report for us:
+
+- **`WHAT WENT WRONG?`** Pick the closest: `PICTURE`, `SOUND`, `CONTROLS`, `CRASH OR FREEZE`, `SAVES` or `SOMETHING ELSE`.
+- **`IN YOUR WORDS`** (top screen only) A line about what happened and what you did just before. Optional, but it helps.
+- **`PICTURES OF THE GAME`** (in the companion while a game is open) Adds pictures of both screens as they are when you tap `SEND`.
+- **`WHAT'S SENT`** shows the report's text before anything goes.
+- **`SEND`** uploads it and shows its code, copied for you to paste. With no connection it waits and goes out the next time the app starts; its code shows on the same page then. The codes you've sent are listed under `YOUR REPORTS`; tap one to copy it again.
+- **`SHARE FILE`** (top screen) makes the same report as a `.zip` and opens the system's share menu, to attach it yourself anywhere.
+
+A report holds the device's model, its Android or iOS version, screens and controllers, the app's version and settings, the game that's open (its name, file name and fingerprint), the log of your last few sessions (with the cheat codes that were on, not their names) and, if PokeDaisy crashed or stopped answering, where in the app it was. Folder names on your device are hidden, and so are anything that looks like an email address, a password or a key. It never holds your saves, your sign-ins or the games themselves. Reports are kept 90 days, then deleted, and only the developer can read them.
+
+If the picture stops following the game (the game keeps running behind a frozen or one-color screen), PokeDaisy notices, notes everything about it in the log and says so on screen. Sending a report right then is the most useful thing you can do.
+
+### The detailed log
+
+`DETAILED LOG`, right under `SEND A BUG REPORT`, makes the log say more about what led up to a bug: the tabs, pages and menus you opened, the shortcuts and quick menu actions you used, the messages the app showed, the app going to the background and coming back, what the companion could read from the game, and errors the app got over without telling you.
+
+It's on by itself in a [beta](install.md#beta-versions) and off in a full version, until you pick. If we ask for it, turn it on, make the bug happen again, then send a report.
+
+It follows the same rules as the rest of the log: it stays on your device until you send a report, and it never holds your saves, your sign-ins or the games themselves. It can name a game file the app had trouble with.
+
+### On Steam Deck, Linux and Windows
+
+The desktop version keeps a log of your last few sessions too, in the `logs` folder inside its data folder. If PokeDaisy closes unexpectedly, it notes where it stopped, and the next time it starts the game list asks `POKéDAISY CLOSED UNEXPECTEDLY` with `SEND A BUG REPORT`, `ALWAYS SEND THEM` and `NOT NOW`. `SETTINGS` > `CRASH REPORTS` holds the answer for every crash: `ASK`, `ALWAYS` or `OFF`. You can also send one any time from the game list's `SETTINGS` > `SEND A BUG REPORT`.
+
+The report holds your device's name, the system and its version, the screens and controllers, the program's settings and the log of your last sessions, with your user folder's name hidden. It never holds your saves, your games, your SteamGridDB key or your ScreenScraper account, and it goes out only when you say yes or have `CRASH REPORTS` on `ALWAYS`. Its code is copied for you, ready to paste in Discord or the feedback form, and it stays on the `SEND A BUG REPORT` row until you close PokeDaisy. If it can't be sent (no network, or no `curl` on a Linux system), the report is left as `report.zip` in the `logs` folder and the game list says so: attach that file to your message instead.
+
+Sending uses your system's `curl`. Where there is none (some handhelds), PokeDaisy says so and leaves the report as `report.zip` in the same `logs` folder, for you to attach yourself.
+

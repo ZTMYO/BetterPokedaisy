@@ -12,6 +12,10 @@ with tempfile.TemporaryDirectory() as temp:
  stage=Path(temp);pak=stage/a.output.stem if a.cores_only else stage/'Emus/tg5040/PDAI.pak';pak.mkdir(parents=True)
  for source,name in [(a.gbc_core,'pokedaisy_gbc_libretro.so'),(a.gba_core,'pokedaisy_gba_libretro.so'),(a.ds_core,'pokedaisy_ds_libretro.so')]:
   subprocess.run([a.strip,'--strip-unneeded','-o',str(pak/name),str(source.resolve())],check=True)
+ if a.cores_only:
+  # For RetroArch's info folder: its GET_STATUS command crashes on a core with no systemid there.
+  (pak/'info').mkdir()
+  for f in sorted((root/'libretro/info').glob('*.info')):shutil.copyfile(f,pak/'info'/f.name)
  if not a.cores_only:
   shutil.copyfile(here/'launch.sh',pak/'launch.sh');(pak/'launch.sh').chmod(0o755)
   shutil.copyfile(here/'default.cfg',pak/'default.cfg')
@@ -25,7 +29,7 @@ with tempfile.TemporaryDirectory() as temp:
   for f in sorted(tree.rglob('*')):
    if f.is_file() and (f.name.lower().startswith(('license','copying','notice')) or f.parent.name=='LICENSES'):
     dest=notices/module/f.relative_to(tree);dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dest)
- (pak/'SOURCE.txt').write_text('Source: https://github.com/lidor30/pokedaisy\nRef: '+a.source_ref+'\n'
+ (pak/'SOURCE.txt').write_text('Source: https://pokedaisy.com (the source archive beside each release)\nRef: '+a.source_ref+'\n'
   'GB/GBC: libretro/ and third_party/mgba. GBA: libretro/armgba/, third_party/armgba and third_party/zlib.\n'
   'DS: third_party/dsperate-lr pinned v3.3.0-lr.1, initialized recursively.\nBuild: linux/libretro-unified/README.md\n')
  a.output.parent.mkdir(parents=True,exist_ok=True)

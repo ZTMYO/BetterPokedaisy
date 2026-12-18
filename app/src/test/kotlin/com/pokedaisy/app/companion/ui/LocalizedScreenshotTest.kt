@@ -56,7 +56,7 @@ class LocalizedScreenshotTest(private val lang: AppLanguage) {
     }
 
     private fun chineseDocs(slug: String? = null, search: String = "") {
-        if (lang != AppLanguage.ZH_CN) return
+        if (lang != AppLanguage.ZH) return
         val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, "settings.gradle.kts").isFile }
         val manual = com.pokedaisy.app.DocsApi.parse(java.io.File(root, "app/src/main/assets/docs-zh-hans.json").readText(Charsets.UTF_8))
         val source = object : DocsSource {
@@ -95,7 +95,7 @@ class LocalizedScreenshotTest(private val lang: AppLanguage) {
     @Test fun chineseManualSearch() = chineseDocs(search = "助手")
 
     @Test fun chineseGameBagChips() {
-        if (lang != AppLanguage.ZH_CN) return
+        if (lang != AppLanguage.ZH) return
         val previous = com.pokedaisy.app.companion.data.activeGame
         val labels = try {
             listOf(com.pokedaisy.app.companion.data.GameKind.UNBOUND, com.pokedaisy.app.companion.data.GameKind.ROWE,
@@ -113,7 +113,7 @@ class LocalizedScreenshotTest(private val lang: AppLanguage) {
     }
 
     @Test fun chineseGen1BattleButtons() {
-        if (lang != AppLanguage.ZH_CN) return
+        if (lang != AppLanguage.ZH) return
         val previous = com.pokedaisy.app.companion.data.activeGame
         com.pokedaisy.app.companion.data.activeGame = com.pokedaisy.app.companion.data.GameKind.CRYSTAL
         try {
@@ -124,6 +124,7 @@ class LocalizedScreenshotTest(private val lang: AppLanguage) {
     }
 
     @Test fun settings() = tab("SETTINGS")
+    @Test fun home() = withHomeTab { tab("HOME") }
     @Test fun party() = tab("PARTY")
     @Test fun items() = tab("ITEMS")
     @Test fun dex() = tab("DEX")
@@ -161,7 +162,7 @@ class LocalizedScreenshotTest(private val lang: AppLanguage) {
 
     /** Battle INFO against an Onix with the game in this language: its types in the game's words (GitHub #40). */
     @Test fun battleInfoTypes() {
-        com.pokedaisy.app.companion.data.romLanguage = lang.romLetter ?: 'E'   // no game is in Portuguese
+        com.pokedaisy.app.companion.data.romLanguage = lang.romLetter?.takeIf { lang != AppLanguage.ZH } ?: 'E'   // no game here is in Portuguese or Chinese
         try {
             paparazzi.snapshot(lang.code) {
                 AppTheme {
@@ -223,6 +224,29 @@ class LocalizedScreenshotTest(private val lang: AppLanguage) {
             BattleInfoScreen(
                 listOf(party[0].withMovesVs(party[1])), listOf(party[1]), isDouble = false, showHints = true,
                 onBack = {}, onShowSuggestions = {}, onShowStats = {},
+            )
+        }
+    }
+
+    /** ONE-TAP MOVES with BATTLE COACH in this language: the coach's line, the foe card and the move cards' labels. */
+    @Test
+    fun battleCockpit() = paparazzi.snapshot(lang.code) {
+        AppTheme {
+            val party = SampleCompanion.snapshot.party
+            val foe = party[1].copy(battleStats = listOf(30, 60, 40, 60, 60))
+            val input = object : com.pokedaisy.app.companion.BattleInput {
+                override val busy = false
+                override fun selectAction(actionIndex: Int) {}
+                override fun selectMove(moveIndex: Int) {}
+                override fun back() {}
+                override val canSwitch = true
+            }
+            BattleControlsScreen(
+                activeMon = party[0].copy(battleStats = listOf(30, 22, 48, 28, 26)).withMovesVs(foe), battleInput = input,
+                battleInputState = com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, party = party,
+                modifier = androidx.compose.ui.Modifier.padding(12.dp), foeParty = party.take(3),
+                style = com.pokedaisy.app.companion.BattleStyle.GEN4, foe = foe, singleBattle = true,
+                active = listOf(party[0]), oneTapMoves = true, battleCoach = true,
             )
         }
     }

@@ -5,6 +5,7 @@
 #define PD_STYLE_H
 
 #include <stdint.h>
+#include <time.h>
 
 #include "pd_canvas.h"
 #include "pd_font.h"
@@ -50,6 +51,16 @@ void pd_battle_backdrop(struct pd_canvas* c);
 
 struct pd_game;
 struct pd_settings;
+// A limited-time theme is offered only in its holiday's window (theme/Seasons.kt); every other theme any day.
+bool pd_theme_available(const struct pd_theme* t, time_t now);
+// A limited theme's season as one number (its window's year and kind; New Year in December belongs to the next year), so
+// a host shows its "a seasonal theme is here" notice once a season, not once a run. 0 for a year-round theme.
+int pd_theme_season_key(const struct pd_theme* t, time_t now);
+// The theme a settings file wears: an out-of-season theme falls back to POKéDAISY until its window comes round again.
+const struct pd_theme* pd_theme_current(const struct pd_settings* s);
+// SIDE BARS' colour on the 3DS: DEFAULT is a Game Boy game's white, black beside a GBA one; THEME a deeper shade of the
+// theme's wash. FLOWERS (pd_page_backdrop) and GAME, BLURRED are the host's to draw over it.
+uint32_t pd_bars_color(const struct pd_settings* s, bool gameBoy);
 // What the screens are drawn in: [g] may be NULL (the library).
 void pd_look_apply(const struct pd_game* g, const struct pd_settings* s);
 
@@ -81,6 +92,47 @@ extern uint32_t pd_gb_ink, pd_gb_paper;
 #define PD_BACKDROP_A (pd_backdrop_colors[0])
 #define PD_BACKDROP_B (pd_backdrop_colors[1])
 #define PD_BACKDROP_BAND (pd_backdrop_colors[2])
+
+// SUMMARY MINT in PokeDaisy's blues, the app's RETRO look (UiStyle.kt's retroStylePalette, 2026-11-22): a framed blue
+// header over a white list window, full-width section bands, rows banded in [stripe], tabs and buttons as keys (a two-tone
+// face standing on a [depth] edge). A host turns it on (pd_style_enable: the desktop cores); off, the windows are the
+// FireRed OPTION screen's as before (the 3DS for now). A Game Boy game keeps its own windows either way.
+struct pd_key {
+    uint32_t outline, face, low, depth, text, shadow, shine; // shine PD_NO_SHADOW = none
+    bool pressed;                                            // the open tab: it sits down on its edge
+};
+// A block of connected cells (CellColors: HG's stats and moves, Black's move plates): ruled in [line], rows in [a] and
+// [b] by turn, a heading cell in [head] with [headText] on [headShadow].
+struct pd_cells {
+    uint32_t line, a, b, head, headText, headShadow;
+};
+struct pd_style_colors {
+    uint32_t headerFill, headerText, headerShadow; // the header band over a list (OptionTitleWindow: headerFill / Layers)
+    struct pd_layer header[2];
+    uint32_t sectionFill, sectionText, sectionShadow, stripe, well;
+    struct pd_key button, tab, tabOpen;
+    struct pd_cells cells, foeCells; // your side's and the foe's (battle INFO, SUGGESTIONS)
+};
+// A cell: [fill] inside a 1-pixel [line]. Cells that share an edge overlap by a pixel, so it's drawn once.
+void pd_cell(struct pd_canvas* c, int x, int y, int w, int h, uint32_t line, uint32_t fill);
+extern const struct pd_style_colors* pd_style; // NULL = the OPTION look
+void pd_style_enable(bool on);
+// A key filling the box (the app's drawKey): its outline, the depth edge along the bottom, the two-tone face, the shine.
+void pd_key(struct pd_canvas* c, int x, int y, int w, int h, const struct pd_key* k);
+// A tab chip's face, its label's colour and shadow: a key in the style, the OPTION chip without.
+void pd_chip_face(struct pd_canvas* c, int x, int y, int w, int h, bool open);
+uint32_t pd_chip_text(bool open);
+uint32_t pd_chip_shadow(bool open);
+// A section's title (a settings group, a list's heading) at row (x, y) of a row [w] wide and [h] tall: the style's band
+// across the row (StyledGroupTitle), else the OPTION screen's red title (Gen 1's black band). Returns the text's x.
+void pd_section_title(struct pd_canvas* c, int x, int y, int w, int h, const char* title);
+
+// A screen's or a list's title bar (the app's OptionTitleWindow: headerFill / headerLayers): the style's blue band, the
+// title window without the style. Its text in PD_HEADER_TEXT / PD_HEADER_SHADOW. Returns the frame's width.
+int pd_header_box(struct pd_canvas* c, int x, int y, int w, int h);
+#define PD_HEADER_TEXT (pd_style ? pd_style->headerText : pd_cur->titleText)
+#define PD_HEADER_SHADOW (pd_style ? pd_style->headerShadow : pd_cur->titleShadow)
+#define PD_HEADER_FILL (pd_style ? pd_style->headerFill : pd_cur->titleFill)
 
 // The white title window and the grey list window; each returns its frame's width.
 int pd_title_box(struct pd_canvas* c, int x, int y, int w, int h, uint32_t fill);

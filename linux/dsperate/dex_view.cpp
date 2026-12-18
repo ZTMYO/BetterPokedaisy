@@ -2,6 +2,7 @@
 #include "dex_view.h"
 #include "browser.h"
 #include "companion_style.h"
+#include "external.h"
 #include <cstdio>
 #include <algorithm>
 extern "C" {
@@ -30,6 +31,7 @@ void ds_move_row(const void* ctx, bool machine, int index, pd_dex_move_row* row)
   std::snprintf(row->type, sizeof row->type, "%s", pd_type_name(nullptr, ds_move_type(move, source.game)));
 }
 std::string evolution_requirement(const DsDexEvolution& evo,DsGame game){
+  if(const auto* x3=ds_external_for(game))return x3->requirement(evo);
   int method=evo.method,param=evo.param;
   if(ds_unova(game)){
     if(method==7)return param?std::string("Trade for ")+ds_species(param,game):"Trade";
@@ -131,6 +133,9 @@ void ds_dex_entry(pd_canvas* c,const DsCompanion& s,int species,int number,const
   if(hits)for(int i=0;i<cardUi.hitCount;++i){
     const auto& h=cardUi.hits[i];
     if(h.id>=HIT_DEX_SECTION && h.id<HIT_DEX_SECTION+4)ds_touch_add(hits,h.x,h.y,h.w,h.h,DS_HIT_DEX_SECTION+(h.id-HIT_DEX_SECTION));
+    else if(h.id==HIT_DEX_PREV)ds_touch_add(hits,h.x,h.y,h.w,h.h,DS_HIT_DEX_PREV);
+    else if(h.id==HIT_DEX_NEXT)ds_touch_add(hits,h.x,h.y,h.w,h.h,DS_HIT_DEX_NEXT);
+    else if(h.id==HIT_BACK)ds_touch_add(hits,h.x,h.y,h.w,h.h,DS_HIT_DEX_BACK);
   }
   const int tx = pane.x - 1, tw = pane.w + 2, h = pane.h + 54;
   if(section==DsDexSection::Evolve){
@@ -140,7 +145,9 @@ void ds_dex_entry(pd_canvas* c,const DsCompanion& s,int species,int number,const
       const auto& x = *static_cast<const Context*>(data);
       const auto& evo = x.links[i];
       const bool incoming = evo.to == x.species;
-      std::snprintf(row->name, sizeof row->name, "%s  %s", incoming ? "FROM" : "TO",
+      if (!incoming && evo.from != x.species) // a 3DS game's whole family: a step of its relatives'
+        std::snprintf(row->name, sizeof row->name, "%s > %s", ds_species(evo.from, x.game), ds_species(evo.to, x.game));
+      else std::snprintf(row->name, sizeof row->name, "%s  %s", incoming ? "FROM" : "TO",
                     ds_species(incoming ? evo.from : evo.to, x.game));
       const auto req = evolution_requirement(evo, x.game);
       std::snprintf(row->requirement, sizeof row->requirement, "%s", req.c_str());
@@ -192,6 +199,17 @@ void ds_dex_entry(pd_canvas* c,const DsCompanion& s,int species,int number,const
       constexpr int order[] = {0, 1, 2, 4, 5, 3};
       for (int i = 0; i < 6; i++) stats[i] = details->stats[order[i]];
     }
-    pd_ui_dex_info(c, pane, details ? details->description.c_str() : nullptr, details ? stats : nullptr, false);
+    const auto facts = ds_external_for(s.game) && details ? ds_external->dex_facts(species) : std::vector<std::string>{};
+    auto upper = pane;
+    upper.h -= int(facts.size()) * 13;
+    pd_ui_dex_info(c, upper, details ? details->description.c_str() : nullptr, details ? stats : nullptr, false);
+    for (size_t i = 0; i < facts.size(); i++) {
+      const int y = upper.y + upper.h + int(i) * 13;
+      const size_t tab = facts[i].find('\t');
+      const std::string label = facts[i].substr(0, tab);
+      const int x = pane.x + 3, at = x + pd_text_width(label.c_str()) + 6;
+      pd_text(c, x, y, label.c_str(), PD_MUTED, PD_MUTED_SHADOW);
+      pd_text_fit(c, at, y, pane.x + pane.w - 3 - at, facts[i].c_str() + tab + 1, PD_VALUE, PD_VALUE_SHADOW);
+    }
   }
 }

@@ -1,11 +1,12 @@
-/* USE on a TM / HM (tm_teach.h): app/.../companion/data/TmTeach.kt's tmStart / tmFinish over the config's generated TM
+/* USE on a TM / HM (tm_teach.h): shared/.../companion/data/TmTeach.kt's tmStart / tmFinish over the config's generated TM
  * fields - keep the two in step. GPL-3.0. */
 #include "tm_teach.h"
 
-#include "../app/src/main/cpp/pk_call.h"
+#include "../shared/src/commonMain/cpp/pk_call.h"
 #include "field_items.h"
 #include <mgba-util/crc32.h>
 #include <mgba/core/core.h>
+#include "../shared/src/commonMain/cpp/pk_rom_touch.h"
 
 #define GBA_ROM 0x08000000u
 
@@ -13,6 +14,7 @@ static bool crc_ok(const uint8_t *rom, size_t len, uint32_t fn, uint32_t crc) {
   uint32_t addr = fn & ~1u;
   if (addr < GBA_ROM || addr - GBA_ROM > len || len - (addr - GBA_ROM) < 32)
     return false;
+  pk_rom_touch(rom + (addr - GBA_ROM), 32);
   return doCrc32(rom + (addr - GBA_ROM), 32) == crc;
 }
 

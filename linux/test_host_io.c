@@ -7,6 +7,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
+#include "pd_fs.h"
 struct fault_file {
   struct VFile d;
   struct VFile *inner;
@@ -108,7 +110,7 @@ static void test_backups(void) {
     assert(pocket_save_backup(save, t++));
     assert(backups(dir) == (i < POCKET_BACKUP_KEEP ? i : POCKET_BACKUP_KEEP));
   }
-  char path[700];
+  char path[4200];
   snprintf(path, sizeof path, "%s/" POCKET_BACKUP_DIR, dir);
   DIR *d = opendir(path);
   for (struct dirent *e; d && (e = readdir(d));) {
@@ -126,8 +128,96 @@ static void test_backups(void) {
   unlink(save);
   rmdir(dir);
 }
+static void touch_at(const char *path, time_t when) {
+  FILE *f = fopen(path, "wb");
+  assert(f && fputc(1, f) == 1 && !fclose(f));
+  struct utimbuf t = {when, when};
+  assert(!utime(path, &t));
+}
+static void expect_save(const char *dir, const char *rom, const char *name) {
+  char out[4200], want[4200];
+  pd_save_path(dir, rom, out, sizeof out);
+  snprintf(want, sizeof want, "%s/%s", dir, name);
+  if (strcmp(out, want))
+    fprintf(stderr, "%s: %s, wanted %s\n", rom, out, want);
+  assert(!strcmp(out, want));
+}
+// SAVE FOLDER: a game's saves in a folder of its own, by the name its saves go by; the others' stay; DEFAULT undoes it.
+static void test_save_folder(void) {
+  char dir[] = "/tmp/pd-linux-savefolder-XXXXXX", roms[600], saves[600], own[600], rom[4200], other[4200], out[4200];
+  assert(mkdtemp(dir));
+  snprintf(roms, sizeof roms, "%s/roms", dir);
+  snprintf(saves, sizeof saves, "%s/saves", dir);
+  snprintf(own, sizeof own, "%s/my saves", dir);
+  assert(!pd_mkdir(roms) && !pd_mkdir(saves) && !pd_mkdir(own));
+  snprintf(rom, sizeof rom, "%s/Emerald.gba", roms);
+  snprintf(other, sizeof other, "%s/Ruby.gba", roms);
+  touch_at(rom, 1760000000);
+  touch_at(other, 1760000000);
+  assert(!pd_game_save_folder(saves, "Emerald.gba", out, sizeof out));
+  assert(pd_set_game_save_folder(saves, "Emerald.gba", own));
+  assert(pd_game_save_folder(saves, "Emerald.gba", out, sizeof out) && !strcmp(out, own));
+  assert(!pd_game_save_folder(saves, "Emerald.gb", out, sizeof out)); // a name that only starts the same
+  expect_save(own, rom, "Emerald.sav");                           // (expect_save's dir is the folder it ends up in)
+  pd_save_path(saves, rom, out, sizeof out);
+  char want[4200];
+  snprintf(want, sizeof want, "%s/Emerald.sav", own);
+  assert(!strcmp(out, want));
+  expect_save(saves, other, "Ruby.sav");
+  assert(pd_set_game_save_folder(saves, "Ruby.gba", own)); // a second game's line beside the first
+  assert(pd_set_game_save_folder(saves, "Emerald.gba", NULL));
+  expect_save(saves, rom, "Emerald.sav");
+  pd_save_path(saves, other, out, sizeof out);
+  snprintf(want, sizeof want, "%s/Ruby.sav", own);
+  assert(!strcmp(out, want));
+  assert(pd_set_game_save_folder(saves, "Ruby.gba", NULL)); // the last one gone: the list file goes too
+  snprintf(out, sizeof out, "%s/pokedaisy/save-folders.txt", saves);
+  assert(access(out, F_OK) != 0);
+  snprintf(out, sizeof out, "%s/pokedaisy", saves);
+  rmdir(out);
+  unlink(rom);
+  unlink(other);
+  rmdir(roms);
+  rmdir(saves);
+  rmdir(own);
+  rmdir(dir);
+}
+// A save named the way Android, the 3DS port and other emulators name it (FireRed.sav), the old whole-name one still read.
+static void test_save_names(void) {
+  char dir[] = "/tmp/pd-linux-saves-XXXXXX", roms[600], saves[600], rom[4200], p[4200], q[4200];
+  assert(mkdtemp(dir));
+  snprintf(roms, sizeof roms, "%s/roms", dir);
+  snprintf(saves, sizeof saves, "%s/saves", dir);
+  assert(!pd_mkdir(roms) && !pd_mkdir(saves));
+  snprintf(rom, sizeof rom, "%s/FireRed.gba", roms);
+  touch_at(rom, 1760000000);
+  expect_save(saves, rom, "FireRed.sav"); // a new game: the base name
+  snprintf(p, sizeof p, "%s/FireRed.gba.sav", saves);
+  touch_at(p, 1760000000);
+  expect_save(saves, rom, "FireRed.gba.sav"); // an old host's save stays the save
+  snprintf(q, sizeof q, "%s/FireRed.sav", saves);
+  touch_at(q, 1760000100);
+  expect_save(saves, rom, "FireRed.sav"); // a newer one synced in from a phone wins
+  touch_at(p, 1760000200);
+  expect_save(saves, rom, "FireRed.gba.sav"); // played here after it: the old name was written last
+  // Another ROM with the same base name: FireRed.sav could be either's, so each keeps its whole name.
+  char twin[4200];
+  snprintf(twin, sizeof twin, "%s/FireRed.gb", roms);
+  touch_at(twin, 1760000000);
+  expect_save(saves, rom, "FireRed.gba.sav");
+  expect_save(saves, twin, "FireRed.gb.sav");
+  unlink(twin);
+  unlink(p);
+  unlink(q);
+  unlink(rom);
+  rmdir(roms);
+  rmdir(saves);
+  rmdir(dir);
+}
 int main(void) {
   test_backups();
+  test_save_names();
+  test_save_folder();
   struct pocket_save_status status;
   struct fault_file f = file(true);
   struct VFile *v = pocket_save_wrap(&f.d, &status);

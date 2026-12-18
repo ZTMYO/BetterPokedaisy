@@ -1,16 +1,18 @@
 ---
-// Feedback without a GitHub account: a game request, a bug report or a feature idea, written straight to
-// Firestore (write-only, firestore.rules) and posted on GitHub by functions/index.js (requests and ideas as
-// discussions, bugs as issues). The fields and checks come from functions/feedback-form.js, shared with that
-// function and mirroring the GitHub forms. The ROM check links here with its readings in the URL's #hash (never sent to the server).
+// Feedback without an account: a game request, a bug report or a feature idea, written straight to Firestore
+// (write-only, firestore.rules), where the maintainer reads it (since 2026-11-26 nothing points players at GitHub; the
+// function's GitHub post, functions/index.js, is the old path). The fields and checks come from functions/feedback-form.js. The ROM check links here with its readings in the URL's #hash (never sent to the server).
 import Base from '../layouts/Base.astro';
 import Pixel from '../components/Pixel.astro';
 import { FORMS, DEVICES, CONTACT_MAX } from '../../functions/feedback-form.js';
-import { REPO_URL } from '../lib/releases.js';
 import { DISCORD_URL } from '../lib/links.js';
+import { BOARD_URL } from '../lib/board.js';
+import { getBoard } from '../lib/boardFetch.js';
 import { trFor, msg } from '../i18n/index.js';
 
 const tr = trFor(Astro.url);
+// The known issues a bug is matched against are read in the browser; a build from a fixture board carries it instead.
+const { board: fixtureBoard, live } = await getBoard();
 // The forms' words (functions/feedback-form.js) stay English in what's sent and posted; the page shows them in
 // its language. test/i18n.test.js checks every label and hint there has its translations.
 const fieldText = (s?: string) => (s ? tr(s) : s);
@@ -21,31 +23,38 @@ const strings = {
   'A number of bytes.': tr('A number of bytes.'),
   '40 hex digits - the ROM check shows it.': tr('40 hex digits: the ROM check shows it.'),
   "Pick what you're sending.": tr("Pick what you're sending."),
+  'PD- and 6 letters or digits, as the app shows it.': tr('PD- and 6 letters or digits, as the app shows it.'),
   atMost: tr('At most {n} characters.'),
   look: tr('Some fields need a look.'),
   sending: tr('SENDING…'),
+  workaround: tr('Workaround:'),
   failed: tr("It didn't go through. Check the connection and try again."),
 };
 
-// The kind's own GitHub form, for people with an account, and where a sent one shows up.
+// The three kinds of message, each with its tab's icon.
 const kinds = [
-  ['game', msg('REQUEST A GAME'), 'logo', 0.334, 'discussions/new?category=game-requests', 'discussions/categories/game-requests'],
-  ['bug', msg('REPORT A BUG'), 'bug', 0.667, 'issues/new?template=bug_report.yml', 'issues'],
-  ['feature', msg('SUGGEST A FEATURE'), 'guide', 0.5, 'discussions/new?category=ideas', 'discussions/categories/ideas'],
+  ['game', msg('REQUEST A GAME'), 'logo', 0.334],
+  ['bug', msg('REPORT A BUG'), 'bug', 0.667],
+  ['feature', msg('SUGGEST A FEATURE'), 'guide', 0.5],
 ] as const;
 ---
 <Base
   title={tr('Feedback · PokeDaisy')}
-  description={tr('Request a game, report a bug or suggest a feature for PokeDaisy. No GitHub account needed.')}
+  description={tr('Request a game, report a bug or suggest a feature for PokeDaisy. No account needed.')}
 >
   <section class="block container narrow">
     <div class="section-head">
       <span class="eyebrow">{tr('FEEDBACK')}</span>
       <h1 class="heading">{tr('Tell PokeDaisy what you need')}</h1>
-      <p class="lead" set:html={tr('Ask for a game, report a bug or share an idea. No GitHub account needed: what you send here goes up on <a href="{repo}">PokeDaisy\'s GitHub</a>, where anyone can follow it. Game requests and ideas land in <a href="{discussions}">Discussions</a>, where people upvote the ones they want. Want a quick answer or to chat? Ask on <a href="{discord}">PokeDaisy\'s Discord</a>.', { repo: REPO_URL, discussions: `${REPO_URL}/discussions`, discord: DISCORD_URL })} />
+      <p class="lead" set:html={tr('Ask for a game, report a bug or share an idea. No account needed: what you send here goes straight to PokeDaisy. Want a quick answer or to chat? Ask on <a href="{discord}">PokeDaisy\'s Discord</a>.', { discord: DISCORD_URL })} />
     </div>
 
-    <form class="feedback" data-feedback novalidate data-where={JSON.stringify(Object.fromEntries(kinds.map((k) => [k[0], `${REPO_URL}/${k[5]}`])))} data-t={JSON.stringify(strings)}>
+    <p class="check-first f-card small" data-check-first>
+      <Pixel name="bug" scale={0.5} />
+      <span set:html={tr('Found a bug? <a href="{issues}">Check the known issues first</a>: it may already have a way around it. Ideas and games on their way are on <a href="{roadmap}">the roadmap</a>.', { issues: tr.path('/known-issues/'), roadmap: tr.path('/roadmap/') })} />
+    </p>
+
+    <form class="feedback" data-feedback novalidate data-t={JSON.stringify(strings)} data-board={live ? BOARD_URL : undefined} data-board-json={live ? undefined : JSON.stringify(fixtureBoard)} data-issues={tr.path('/known-issues/')}>
       <div class="kinds" role="radiogroup" aria-label={tr('What are you sending?')}>
         {kinds.map(([kind, label, icon, scale], i) => (
           <label class="kind btn f-btn h-btnHot">
@@ -56,13 +65,14 @@ const kinds = [
       </div>
 
       <div class="f-card sheet">
-        {kinds.map(([kind, , , , form]) => (
+        {kinds.map(([kind]) => (
           <fieldset class="fields" data-kind={kind} hidden={kind !== 'game'}>
             <legend class="sr">{tr(FORMS[kind].title)}</legend>
             {kind === 'game' && (
               <p class="note small"><Pixel name="logo" scale={0.334} /> <Fragment set:html={tr('Support is added per exact version, found by the ROM\'s SHA-1. <a href="{check}">The ROM check</a> fills these in for you.', { check: tr.path('/compatibility/') })} /></p>
+              <p class="note small"><Pixel name="star" scale={0.5} /> <Fragment set:html={tr('Someone may have asked for it already: <a href="{games}">upvote it on the game requests</a>, so we see what players want most.', { games: tr.path('/game-requests/') })} /></p>
             )}
-            {FORMS[kind].fields.map((f) => (
+            {FORMS[kind].fields.map((f) => (<>
               <label class="field">
                 <span class="flabel">{tr(f.label)}{f.required && <span class="req" aria-hidden="true"> *</span>}</span>
                 {f.hint && <span class="fhint tiny muted">{fieldText(f.hint)}</span>}
@@ -73,11 +83,17 @@ const kinds = [
                         <option value="">{tr('Pick one…')}</option>
                         {DEVICES.map((d) => <option value={d}>{d.startsWith('A') ? tr(d) : d}</option>)}
                       </select>
-                    : <input class="f-btn h-btnHot" name={f.id} maxlength={f.max} placeholder={f.placeholder} required={f.required} autocomplete="off" spellcheck={f.id === 'sha1' || f.id === 'size' ? 'false' : undefined} />}
+                    : <input class="f-btn h-btnHot" name={f.id} maxlength={f.max} placeholder={f.placeholder} required={f.required} autocomplete="off" spellcheck={f.id === 'sha1' || f.id === 'size' || f.id === 'report_code' ? 'false' : undefined} autocapitalize={f.id === 'report_code' ? 'characters' : undefined} />}
                 <span class="ferr tiny" data-error={f.id}></span>
               </label>
-            ))}
-            <p class="tiny muted" set:html={tr('Have a GitHub account? <a href="{url}">Post it on GitHub</a> instead.', { url: `${REPO_URL}/${form}` })} />
+              {/* A bug being described: the known issues it may be about, filled in as the player types. */}
+              {f.id === 'what_happened' && (
+                <div class="matches small" data-matches hidden aria-live="polite">
+                  <p class="pf">{tr('Is it one of these known issues?')}</p>
+                  <ul data-match-list></ul>
+                </div>
+              )}
+            </>))}
           </fieldset>
         ))}
 
@@ -101,7 +117,7 @@ const kinds = [
     <div class="f-card sheet thanks" data-thanks hidden>
       <span class="thanks-art"><Pixel name="logo" scale={2} /></span>
       <h2 class="heading">{tr('Thanks!')}</h2>
-      <p class="lead" set:html={tr('It\'s on its way. It shows up on <a data-where href="{url}">PokeDaisy\'s GitHub</a> in a minute or two.', { url: `${REPO_URL}/${kinds[0][5]}` })} />
+      <p class="lead">{tr('It\'s on its way. Thanks for helping make PokeDaisy better.')}</p>
       <button class="btn f-btn h-btnHot small" type="button" data-again>{tr('SEND ANOTHER')}</button>
     </div>
   </section>
@@ -121,7 +137,7 @@ const kinds = [
   .sheet { filter: var(--hard-shadow); display: grid; gap: 22px; padding: calc(var(--px) * 8); }
   .fields { display: grid; gap: 22px; border: 0; margin: 0; padding: 0; min-width: 0; }
   .field { display: grid; gap: 6px; }
-  .flabel { font-size: var(--t-s); text-shadow: var(--bold); letter-spacing: 0.0625em; }
+  .flabel { font-size: var(--t-s); font-weight: 700; letter-spacing: 0.0625em; }
   .req { color: var(--red); }
   .field input, .field textarea, .field select {
     font: inherit; font-size: var(--r-m); color: var(--ink); width: 100%;
@@ -141,6 +157,11 @@ const kinds = [
   .status.error { color: var(--red-ink); }
   .trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .check-first { filter: var(--hard-shadow); display: flex; align-items: center; gap: 12px; padding: calc(var(--px) * 3) calc(var(--px) * 5); margin-bottom: 24px; color: var(--ink-2); }
+  .check-first :global(a), .matches :global(a) { color: var(--blue); }
+  .matches { display: grid; gap: 8px; padding: 10px 14px; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-left: calc(var(--px) * 2) solid var(--yellow); }
+  .matches ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+  .matches :global(.wk) { display: block; color: var(--ink-2); }
   .thanks { justify-items: center; text-align: center; padding: calc(var(--px) * 14) calc(var(--px) * 8); }
   .thanks .lead { margin-top: 0; max-width: 38ch; }
   @media (max-width: 760px) { .kinds { display: grid; } .sheet { padding: calc(var(--px) * 6); } }
@@ -150,6 +171,7 @@ const kinds = [
   import { clean, validate, toFirestore } from '../../functions/feedback-form.js';
   import { track } from '../lib/analytics.js';
   import { fill } from '../i18n/fill.js';
+  import { matchIssues, normalizeBoard } from '../lib/board.js';
 
   const ENDPOINT = 'https://firestore.googleapis.com/v1/projects/pokedaisy/databases/(default)/documents/feedback';
   const form = document.querySelector<HTMLFormElement>('[data-feedback]')!;
@@ -214,7 +236,6 @@ const kinds = [
       track('feedback_sent', { kind: sub.kind, ok: 'yes' });  // the kind only, nothing typed
       form.reset();
       form.querySelector<HTMLInputElement>(`input[name=kind][value=${sub.kind}]`)!.checked = true;
-      thanks.querySelector<HTMLAnchorElement>('[data-where]')!.href = JSON.parse(form.dataset.where!)[sub.kind];
       form.hidden = true;
       thanks.hidden = false;
       thanks.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -227,6 +248,24 @@ const kinds = [
       send.disabled = false;
     }
   });
+
+  // A bug being described: the known issues it may be about (board.js' matchIssues), read once, as the player types.
+  const matches = form.querySelector<HTMLElement>('[data-matches]');
+  const what = form.querySelector<HTMLTextAreaElement>('fieldset[data-kind=bug] [name=what_happened]');
+  if (matches && what) {
+    let board: Promise<ReturnType<typeof normalizeBoard>> | undefined;
+    let timer: number | undefined;
+    const list = matches.querySelector<HTMLElement>('[data-match-list]')!;
+    const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const look = async () => {
+      board ??= form.dataset.boardJson ? Promise.resolve(JSON.parse(form.dataset.boardJson)) : fetch(form.dataset.board!).then((r) => (r.ok ? r.json() : null)).then(normalizeBoard).catch(() => null);
+      const found = matchIssues(await board, what.value);
+      matches.hidden = found.length === 0;
+      list.innerHTML = found.map((e) => `<li><a href="${form.dataset.issues}#e-${encodeURIComponent(e.id)}" target="_blank" lang="en">${esc(e.title)}</a>` +
+        (e.note ? `<span class="wk tiny" lang="en">${esc(t.workaround)} ${esc(e.note)}</span>` : '') + '</li>').join('');
+    };
+    what.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(look, 400); });
+  }
 
   thanks.querySelector('[data-again]')!.addEventListener('click', () => {
     thanks.hidden = true;

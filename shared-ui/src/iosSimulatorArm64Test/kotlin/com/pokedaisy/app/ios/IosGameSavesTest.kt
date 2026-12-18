@@ -34,10 +34,19 @@ class IosGameSavesTest {
             assertContentEquals(picked, fs.read(current) { readByteArray() })
             val named = GameSaves.backups(current.parent!!, base).single()
             assertContentEquals(old, fs.read(named) { readByteArray() })
+            val snapshot = StateFiles.batteryBackups(current).single()
+            assertEquals(setOf(named, snapshot), iosSaveBackups(current).toSet())
             assertTrue(fs.exists(states.freshBootFile)); assertFalse(fs.exists(states.resumeFile))
             assertFalse(fs.exists(SnapshotCache.fileFor(states.resumeFile)))
             assertNotNull(PokeDaisyHost.loadSave(rom.toString(), byteArrayOf()))
             assertContentEquals(picked, fs.read(current) { readByteArray() })
+            val stageDir = dir / "export"
+            val exported = assertIs<GameSaves.ExportFileResult.Ready>(PokeDaisyHost.stageSaveForExport(rom.toString(), stageDir))
+            assertEquals(current.name, exported.file.name)
+            assertContentEquals(picked, fs.read(exported.file) { readByteArray() })
+            assertContentEquals(picked, fs.read(current) { readByteArray() })
+            val noSaveRom = dir / "NoSave-$nonce.gba"
+            assertIs<GameSaves.ExportFileResult.Failed>(PokeDaisyHost.stageSaveForExport(noSaveRom.toString(), stageDir))
         } finally {
             fs.delete(current)
             GameSaves.backups(current.parent!!, base).forEach { fs.delete(it) }

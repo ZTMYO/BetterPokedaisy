@@ -3,6 +3,7 @@
 // mGBA's layout and states of its own. Built into one object with gpSP (emu/gpsp.cmake): this is the only file that
 // sees gpSP's headers, and pd_gpsp.h's names are the object's only globals.
 #include "pd_gpsp.h"
+#include "../host/pd_writer.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,6 +21,9 @@
 
 // gpSP's own (gba_memory.c, the patch's arena hook; libretro.c).
 extern u8* (*gpsp_host_rom_arena)(size_t size);
+extern u32 gpsp_rom_lazy;
+extern void (*gpsp_rom_page)(u32 page, int mapped);
+extern void (*gpsp_rom_touch)(const void* at, size_t len);
 extern u8* gamepak_buffers[32];
 extern const unsigned gamepak_buffer_blocksize;
 u32 gpsp_backup_size(void);
@@ -66,9 +70,11 @@ static struct {
     uint8_t trailer[GBA_RTC_TRAILER];
     bool hadTrailer;
     size_t loadedSize;
-    uint32_t savedHash, pendingHash;
+    uint32_t savedWrites, pendingWrites; // gpSP's backup_writes at the last file write / change seen
     bool savePending;
     int saveQuiet;
+    volatile int writeFailed; // the background write of the save failed (pd_writer.h)
+    int retryWait;            // frames before a failed save is written again
     int frames;
     bool threaded;
     int threadStartError; // this open's attempt, not the previous game's worker
@@ -238,6 +244,19 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
 
 static uint32_t crc_table[256];
 
+// The host's buffer read on demand (romLazy): bytes about to be read or written outside gpSP's map.
+static void rom_touch(const void* at, size_t len, int write) {
+    if (gpsp_rom_lazy) G.host.romTouch(at, len, write);
+}
+
+static void rom_touch_read(const void* at, size_t len) {
+    rom_touch(at, len, 0);
+}
+
+static void rom_page(u32 page, int mapped) {
+    G.host.romPage(page, mapped);
+}
+
 static uint32_t crc32_of(const uint8_t* p, size_t n) {
     if (!crc_table[1])
         for (uint32_t i = 0; i < 256; i++) {
@@ -246,17 +265,22 @@ static uint32_t crc32_of(const uint8_t* p, size_t n) {
             crc_table[i] = c;
         }
     uint32_t c = 0xFFFFFFFFu;
-    while (n--) c = crc_table[(c ^ *p++) & 0xFF] ^ (c >> 8);
+    while (n) {
+        // A piece at a time: the ROM may be read on demand.
+        size_t take = 0x8000 - ((uintptr_t) p & 0x7FFF);
+        if (take > n) take = n;
+        rom_touch(p, take, 0);
+        n -= take;
+        while (take--) c = crc_table[(c ^ *p++) & 0xFF] ^ (c >> 8);
+    }
     return ~c;
 }
 
-static uint32_t hash_of(const uint8_t* p, size_t n) {
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
-    return h;
-}
-
 static uint8_t* read_file(const char* path, size_t* size) {
+    // A file still queued for writing is read from the queue's bytes, or after the writer is done with it.
+    uint8_t* queuedBytes = pd_writer_pending_copy(path, size);
+    if (queuedBytes) return queuedBytes;
+    if (pd_writer_has(path)) pd_writer_drain();
     FILE* f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -272,46 +296,24 @@ static uint8_t* read_file(const char* path, size_t* size) {
     return data;
 }
 
-// The whole file to a new one first, then over the old: a crash or a full card can't leave half a save.
-// One heap copy written at once: pd_armgba.c's write_from_heap says why.
-static bool write_from_heap(FILE* f, const uint8_t* a, size_t aLen, const uint8_t* b, size_t bLen) {
-    uint8_t* copy = malloc(aLen + bLen);
-    if (!copy) return fwrite(a, 1, aLen, f) == aLen && (!bLen || fwrite(b, 1, bLen, f) == bLen);
-    memcpy(copy, a, aLen);
-    if (bLen) memcpy(copy + aLen, b, bLen);
-    bool ok = fwrite(copy, 1, aLen + bLen, f) == aLen + bLen;
-    free(copy);
-    return ok;
-}
-
-static bool write_file(const char* path, const uint8_t* a, size_t aLen, const uint8_t* b, size_t bLen) {
-    char temp[1100];
-    snprintf(temp, sizeof(temp), "%s.tmp", path);
-    FILE* f = fopen(temp, "wb");
-    if (!f) return false;
-    bool ok = write_from_heap(f, a, aLen, b, bLen);
-    ok = fclose(f) == 0 && ok;
-    if (!ok) {
-        remove(temp);
-        return false;
-    }
-#if defined(_3DS)
-    remove(path); // the SD card's rename won't replace a file
-#endif
-    return rename(temp, path) == 0;
-}
-
 static void read_save(void) {
     G.hadTrailer = false;
     G.loadedSize = 0;
     size_t size = 0;
     uint8_t* file = read_file(G.savePath, &size);
-    if (!file) {
-        // A write cut off between the old file going and the new one's rename.
-        char temp[1100];
-        snprintf(temp, sizeof(temp), "%s.tmp", G.savePath);
-        file = read_file(temp, &size);
-        if (file) emu_log("save: %s is missing, read its .tmp", G.savePath);
+    // A write cut off between the old file set aside and the new one's rename. pd_writer finishes .tmp before it moves
+    // anything, so with the save gone .tmp is the whole new file and .bak the one before it. A .tmp that isn't a save's
+    // size (a first save cut off mid-write) is passed over.
+    for (int i = 0; !file && i < 2; i++) {
+        static const char* const suffixes[] = { ".tmp", ".bak" };
+        char other[1100];
+        snprintf(other, sizeof(other), "%s%s", G.savePath, suffixes[i]);
+        file = read_file(other, &size);
+        if (file && i == 0 && (size < 0x200 || ((size & 0x1FF) != 0 && (size & 0x1FF) != GBA_RTC_TRAILER))) {
+            free(file);
+            file = NULL;
+        }
+        if (file) emu_log("save: %s is missing, read its %s", G.savePath, suffixes[i]);
     }
     if (file) {
         // mGBA's layout: the save memory (512 B ... 128 KB, a multiple of 512), then maybe its 16-byte clock.
@@ -327,7 +329,7 @@ static void read_save(void) {
         emu_log("save: read %u bytes from %s", (unsigned) n, G.savePath);
     }
     free(file);
-    G.savedHash = hash_of(gamepak_backup, sizeof(gamepak_backup));
+    G.savedWrites = backup_writes;
     G.savePending = false;
     G.saveQuiet = 0;
 }
@@ -339,10 +341,18 @@ static bool write_save(void) {
     if (size < G.loadedSize) size = G.loadedSize;
     if (size > sizeof(gamepak_backup)) size = sizeof(gamepak_backup);
     if (!size) return true; // the game never touched its save memory: nothing to keep
-    bool ok = write_file(G.savePath, gamepak_backup, size, G.trailer, G.hadTrailer ? GBA_RTC_TRAILER : 0);
-    emu_log(ok ? "save: wrote %s" : "save: COULDN'T WRITE %s", G.savePath);
+    if (G.retryWait) return false;
+    size_t trailer = G.hadTrailer ? GBA_RTC_TRAILER : 0;
+    uint8_t* copy = malloc(size + trailer);
+    bool ok = copy != NULL;
     if (ok) {
-        G.savedHash = hash_of(gamepak_backup, sizeof(gamepak_backup));
+        memcpy(copy, gamepak_backup, size);
+        memcpy(copy + size, G.trailer, trailer);
+        pd_writer_write_ex(G.savePath, copy, size + trailer, &G.writeFailed, NULL, true);
+    }
+    emu_log(ok ? "save: handed %s to the writer" : "save: COULDN'T WRITE %s", G.savePath);
+    if (ok) {
+        G.savedWrites = backup_writes;
         G.loadedSize = size;
         G.savePending = false;
         G.saveQuiet = 0;
@@ -350,18 +360,28 @@ static bool write_save(void) {
     return ok;
 }
 
-// Every fourth frame (a 128 KB hash): the game's writes to its save memory, and the file once they've stopped for
+static void note_failed_write(void) {
+    if (!G.writeFailed) return;
+    G.writeFailed = 0;
+    G.savedWrites = backup_writes - 1; // the file isn't what the game has: written again, no sooner than 2 s on
+    G.retryWait = 120;
+    emu_log("save: the write failed, trying again in 2 s");
+}
+
+// Every fourth frame: the game's writes to its save memory (gpSP counts them), and the file once they've stopped for
 // SAVE_QUIET_FRAMES.
 static void track_save(void) {
+    note_failed_write();
+    if (G.retryWait) G.retryWait--;
     if (++G.frames % 4) return;
-    uint32_t h = hash_of(gamepak_backup, sizeof(gamepak_backup));
-    if (h == G.savedHash) {
+    uint32_t h = backup_writes;
+    if (h == G.savedWrites) {
         G.savePending = false;
         return;
     }
-    if (!G.savePending || h != G.pendingHash) {
+    if (!G.savePending || h != G.pendingWrites) {
         G.savePending = true;
-        G.pendingHash = h;
+        G.pendingWrites = h;
         G.saveQuiet = 0;
         return;
     }
@@ -370,11 +390,18 @@ static void track_save(void) {
 }
 
 int pd_gpsp_save_dirty(void) {
-    return G.loaded && (G.savePending || hash_of(gamepak_backup, sizeof(gamepak_backup)) != G.savedHash);
+    return G.loaded && (G.savePending || G.writeFailed || backup_writes != G.savedWrites);
 }
 
+// Written and on the card when it returns, a failed write tried once more.
 void pd_gpsp_flush_save(void) {
-    if (G.loaded && hash_of(gamepak_backup, sizeof(gamepak_backup)) != G.savedHash) write_save();
+    if (!G.loaded) return;
+    G.retryWait = 0;
+    if (backup_writes != G.savedWrites) write_save();
+    pd_writer_drain();
+    note_failed_write();
+    G.retryWait = 0;
+    if (backup_writes != G.savedWrites && write_save()) pd_writer_drain();
 }
 
 // --- the machine ---
@@ -419,9 +446,24 @@ bool pd_gpsp_open(const char* romPath, const char* savePath, const struct pd_gps
     snprintf(G.savePath, sizeof(G.savePath), "%s", savePath);
     // Acquire the contiguous cartridge BEFORE retro_init(). Otherwise gpSP
     // silently falls back to separate 1 MiB allocations and ROM scans crash.
-    G.romArena = host->romBuffer ? host->romBuffer(GPSP_ROM_ARENA_SIZE) : own_arena(GPSP_ROM_ARENA_SIZE);
+    G.romArena = NULL;
+    gpsp_rom_lazy = 0;
+    bool unread = false; // the file is there, but the on-demand reader couldn't open it
+    if (host->romLazy && host->romPages && host->romPage && host->romTouch) {
+        FILE* f = fopen(romPath, "rb");
+        long size = -1;
+        if (f && !fseek(f, 0, SEEK_END)) size = ftell(f);
+        if (f) fclose(f);
+        if (size > 0) G.romArena = host->romLazy(romPath, (size_t) size);
+        unread = size > 0 && size <= GPSP_ROM_ARENA_SIZE && !G.romArena;
+        gpsp_rom_lazy = G.romArena ? host->romPages() : 0;
+        gpsp_rom_page = rom_page;
+        gpsp_rom_touch = rom_touch_read;
+        if (gpsp_rom_lazy) emu_log("gpSP: the game read on demand (%ld KiB)", size >> 10);
+    }
+    if (!G.romArena) G.romArena = host->romBuffer ? host->romBuffer(GPSP_ROM_ARENA_SIZE) : own_arena(GPSP_ROM_ARENA_SIZE);
     if (!G.romArena) {
-        snprintf(error, errorLen, "gpSP needs a contiguous 32 MiB ROM buffer");
+        snprintf(error, errorLen, unread ? "the game's file couldn't be opened from the SD card" : "gpSP needs a contiguous 32 MiB ROM buffer");
         emu_log("gpSP: no contiguous 32 MiB ROM buffer; core not started");
         return false;
     }
@@ -467,7 +509,7 @@ bool pd_gpsp_open(const char* romPath, const char* savePath, const struct pd_gps
             emu_log("gpSP render worker FAILED: %s (stage %d); see thread-create Results", stages[stage], err);
         }
     }
-    G.crc = host->knownCrc ? host->knownCrc : crc32_of(gamepak_buffers[0], gamepak_size);
+    G.crc = host->knownCrc; // 0: worked out when it's first asked for (pd_gpsp_crc), or told (pd_gpsp_set_crc)
     read_save();
     hblank_find();
     emu_log("gpSP: %s, %s, %u KiB game", pd_gpsp_recompiling() ? "recompiler" : "interpreter",
@@ -600,7 +642,12 @@ void pd_gpsp_skip_video(bool skip) {
 }
 
 uint32_t pd_gpsp_crc(void) {
+    if (!G.crc && G.loaded) G.crc = crc32_of(gamepak_buffers[0], gamepak_size);
     return G.crc;
+}
+
+void pd_gpsp_set_crc(uint32_t crc) {
+    if (!G.crc) G.crc = crc;
 }
 
 uint32_t pd_gpsp_read8(uint32_t address) {
@@ -661,7 +708,9 @@ bool pd_gpsp_rom_write(uint32_t addr, const void* data, size_t len) {
     if (addr < 0x08000000u || off >= gamepak_size || len > gamepak_size - off) return false;
     if (!len) return true;
     if (!data) return false;
+    rom_touch(gamepak_buffers[0] + off, len, 0);
     if (!memcmp(gamepak_buffers[0] + off, data, len)) return true;
+    rom_touch(gamepak_buffers[0] + off, len, 1);
     memcpy(gamepak_buffers[0] + off, data, len);
 #ifdef HAVE_DYNAREC
     flush_translation_cache_rom();
@@ -826,6 +875,7 @@ static void hblank_find(void) {
     const uint8_t* rom = gamepak_buffers[0];
     size_t size = gamepak_size < 0x400000 ? gamepak_size : 0x400000; // it sits near the start
     for (size_t at = 0; rom && at + 48 <= size; at += 4) {
+        if (!(at & 0x7FFF)) rom_touch(rom + at, size - at < 0x8030 ? size - at : 0x8030, 0);
         if (rom[at] != 0x10 || rom[at + 1] != 0xB5 || memcmp(rom + at, HBLANK_INTR, HBLANK_INTR_BL) ||
             memcmp(rom + at + HBLANK_INTR_BL + 4, HBLANK_INTR + HBLANK_INTR_BL + 4, sizeof(HBLANK_INTR) - HBLANK_INTR_BL - 4))
             continue;
@@ -888,10 +938,11 @@ bool pd_gpsp_save_state(const char* path) {
     size_t size = retro_serialize_size();
     uint8_t* buf = malloc(size + 12);
     if (!buf) return false;
-    uint32_t head[3] = { STATE_MAGIC, STATE_VERSION, G.crc };
+    uint32_t head[3] = { STATE_MAGIC, STATE_VERSION, pd_gpsp_crc() };
     memcpy(buf, head, sizeof(head));
-    bool ok = retro_serialize(buf + 12, size) && write_file(path, buf, size + 12, NULL, 0);
-    free(buf);
+    bool ok = retro_serialize(buf + 12, size);
+    if (ok) pd_writer_write(path, buf, size + 12, NULL);
+    else free(buf);
     return ok;
 }
 
@@ -904,7 +955,7 @@ enum pd_gpsp_state pd_gpsp_load_state(const char* path) {
     if (size >= 12) memcpy(head, buf, sizeof(head));
     enum pd_gpsp_state r = PD_GPSP_STATE_OK;
     if (size < 12 || head[0] != STATE_MAGIC) r = PD_GPSP_STATE_FOREIGN;
-    else if (head[2] != G.crc) r = PD_GPSP_STATE_OTHER_GAME;
+    else if (head[2] != pd_gpsp_crc()) r = PD_GPSP_STATE_OTHER_GAME;
     else if (head[1] != STATE_VERSION || size - 12 != retro_serialize_size()) r = PD_GPSP_STATE_BAD;
     if (r == PD_GPSP_STATE_OK) {
         // The save memory stays as it is now: a state never puts an old save back.

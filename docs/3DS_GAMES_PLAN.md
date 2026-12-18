@@ -13,6 +13,8 @@ on two screens and on one. Moves into docs/DEVELOPMENT.md (and the manual) once 
   it's on. Only decrypted dumps play (NCCH NoCrypto, which Pokemon X's is); an encrypted one gets a plain message.
 - **Behind a feature flag** (`FeatureFlags.n3ds`, off; `-Ppokedaisy.n3ds=true` / local.properties / marker
   `files/features/n3ds`), like co-op, until it's ready for players. No NEW tags / manual / website until then.
+  Shipped in 1.7.0's beta (2026-11-29, the user's call): on by default, the manual's `3ds-games.md` (Android only),
+  README's and the site's game list.
 - **Screens**: two screens = 3DS top on the top display, the touch screen on the bottom one, the companion swapping in
   over it (DS games' way). One screen = DS LAYOUT, default ONE SCREEN: the top screen fills the display and the touch
   screen floats in when the game wants it (rules per game, later) or by hand (HUD TOUCH, L2).
@@ -214,6 +216,20 @@ were checked through this path (2026-11-15).
   closes them (a tap beside it or the TOUCH SCREEN toggle does nothing then, as on a DS game: closed alone, it left the
   game on its party with no window and no corner, the user's report). Checked on the RP6: a turn, bag,
   party, RUN, the D-pad, and at 4:3 (1440 x 1080) and 640 x 480 at 240 dpi (the corner at least 170 dp wide there).
+  The bag's 1 at +0x10 outlives the bag: it stays through the turn after an item and a whole catch, so the touch
+  screen floated in after a Poke Ball was thrown (a player's report, 1.7.0 beta 2). The bag counts only while its
+  own screen is at +0x170 (`Config.bagUiAt`, heap pointers to +0x17C, zero once it closes: Pokemon Y headless,
+  2026-12-02); the party has none and its 2 is cleared once a move is picked. The nickname keyboard after a catch
+  (`DllStrInput`, loaded beside `DllBattle`) is a screen of its own (`Gen6Reader.BATTLE_SCREENS`); the Pokedex page
+  before it (`DllCaptureRegister`, `DllZukan`) is on the top screen and stays the battle.
+  The touch screen's other battle screens set neither the bag's 1 nor the party's 2, so nothing floated in for them
+  and the player was stuck (Discord, Pokemon Y on a Retroid Pocket Nova): each is a heap pointer in the controller while
+  it's up, zero once it closes (`Gen6Reader.XY_SCREENS`, `Config.screensAt`, read as the party): +0x1C0 the two big
+  buttons (USE NEXT POKéMON / RUN after a faint, FORGET / KEEP OLD MOVES), +0x114 the party a fainted Pokemon's place is
+  picked from (the command menu's own party leaves it zero), +0x1F0 the move to forget's list and its page. Pokemon Y
+  headless, 2026-12-06: the Citra test save `1c male post mom` walked to Route 2, the party's encrypted records edited
+  in memory (the lead at 1 HP, Froakie one EXP short of Lv 8 with four moves) so a Pidgey's Tackle and a level up showed
+  them. The trainer's switch question wasn't reached (no trainer near that save).
 - Two displays: the touch surface moves into the bottom display's `NdsBottomHost` (`screen`), the companion behind its
   COMPANION switch, as for a DS game; hidden by translationX there too. Checked on the Thor (2026-11-15, the player's
   own Italian save): the top screen fills the top display (5:3), the touch screen the bottom one at 4:3 over the
@@ -302,6 +318,61 @@ were checked through this path (2026-11-15).
     0x08C79DA8 (6 x 0x104), MyStatus (trainer, name at +0x48) at 0x08C79C2C;
   - bag pockets: items 0x08C67554, key items 0x08C67B94, TMs 0x08C67D14, medicine 0x08C67EBC, berries 0x08C67FBC
     (u16 item, u16 count each).
+
+## X Legacy / Y Legacy (2026-11-28)
+
+Hacks of X / Y that ship as a patch set (`X_Legacy_V1.0_patches.zip`), never as a game. PATCH A ROM takes the zip (also
+through ADD A ROM FILE) and builds the game from the player's own decrypted X / Y as a new `.3ds` beside it
+(`XyLegacyPatch`, `N3dsImage`, `N3dsImageWriter`; about 24 s a game on the Mac, 1.8 GB written):
+
+- The zip: `_legacy_hardware_identity.json` (which game, the new title id), `_base_manifest.json` (the base's files and
+  sizes), `exheader.bin.bps` / `plain.bin.bps`, and `exefs.7z` / `romfs.7z` with one `.bps` per changed file (the code's
+  against the unpacked `.code`: the 3DS's backwards LZ, `N3dsImage.unpackCode`) plus two `.garcpatch` files.
+- A `.garcpatch` is a zip: `manifest.json` (`XY-GARC-PATCH-2`: per archive member `copy_packed`, or `rebuild_raw` with a
+  delta or an XOR against the unpacked member) and the blobs, zlib-packed. A delta is "RDP2" (copy from the source /
+  bytes of its own); a rebuilt LZ11 member comes with a "LZR2" recipe (the packed stream's flag bytes and back-reference
+  tokens), so the member packs back to the hack's exact bytes. The archive's header, FATB entries and FIMB size are
+  rewritten from the manifest; the whole archive's SHA-256 is in the manifest and is checked as it's written.
+- The result is one partition (the game) under the hack's own title id (X Legacy `000400000E4C3100`, Y Legacy
+  `000400000E4C3200`): its own save folder, states and settings, vanilla X / Y untouched. The code is stored unpacked
+  (the extended header's flag cleared). Every hash a console checks is worked out (extended header, ExeFS, the RomFS's
+  three levels), though Azahar checks none.
+- Checked: every BPS's CRCs and both archives' SHA-256 for X and for Y (`XyLegacyPatchTest`, opt-in:
+  `POKEDAISY_XY_LEGACY=1`); the built X Legacy booted in n3ds_dump to its language screen ("Ver. 1.5"), formatted its own
+  save (X's format), and loaded a vanilla X save to the field.
+- Memory (`Gen6Reader.POKEMON_X_LEGACY`): the hack is built on X's update 1.5 code, so the static module's header is at
+  0x012BA000 (X 0x012B6000) and the save's blocks sit 0x10 later (party 0x08CE1CF8, MyStatus 0x08C79C3C, bag 0x08C67164,
+  zone 0x08C670AE, the hold word 0x08D03410); the field object's root and the camera's chain are X's. Found by booting
+  vanilla X and X Legacy on one save and comparing dumps.
+- The battle's controller is at 0x08515B00 (X 0x08515980): a post-game save walked headless from the player's house to
+  Route 2 (a live n3ds_dump fed from `tail -f`), a wild battle there. X's address held other data; the controller was
+  found from the battlers' records (the player's Lv6 24 / 24 and the foe's Lv4 18 / 18, their species at +0xC), the
+  panel pointing at both (+0xDC / +0xE4) and the one word pointing at the panel with +0x17 = 1. Then, as X's: +0x17 2
+  and +0xC the move panel after a tap on FIGHT, 1 again after the return arrow, the panels zeroed and +0x10 = 1 in the
+  bag; the player's moves at +0x116 with their PP. `N3dsBattleTaps`' X places hit FIGHT, the return arrow and BAG.
+  Y Legacy, the same walk replayed: the controller at the same address, 1 at the command menu and 2 after FIGHT, its
+  panel's two records the battlers (`Gen6Test.legacyConfigAndItsBattleBytes` pins X Legacy's bytes).
+  Players on 1.7.0 beta 2 still saw no battle buttons in X / Y Legacy (one a German game; English New 3DS mode runs,
+  headless 2026-12-02, found it at 0x08515B00 on two battles, so the language is the likely difference, not confirmed).
+  So a battle trusts the mapped address only once it shows a controller at a menu there
+  (`Gen6Reader.battleUiAtMenu`); until then the session looks for that shape within 256 KB each way, once a second,
+  each match checked by its panel pointing at two battlers' records (`N3dsSession.findBattleUi`), keeps the one place
+  that passes for the session's later battles and logs it (`battle controller at ...`). In both dumps the shape
+  occurs once in that window (`Gen6Test.battleControllerFoundByItsShape`).
+  Y Legacy read at the same addresses on the same save (modules at 0x012BA000, the party's first record, the name,
+  0x3D1, the zone, the root's pointer, the key items).
+- Its text, zones and icons are read from its own RomFS like X's (the hack changes text and zone files, not the icon
+  archive), so names follow the hack.
+
+## Texture packs (2026-11-28)
+
+A 3DS game's library menu has TEXTURE PACK: a Citra / Azahar pack's zip (`pack.json` + `tex1_<w>x<h>_<hash>_<format>_mip0.png`
+files in any folders) is unpacked into `n3ds/load/textures/<program id>/` for that game (`N3dsTexturePack`), and a game
+with textures there boots with Azahar's `custom_textures` on (`N3dsNative.setCustomTextures`; loaded as the game asks
+for them, never preloaded). Only the pictures and `pack.json` are taken (a pack's `<title id>.ini` is the desktop
+emulator's settings: left out); entries are checked for name, place, size and count. A pack is added per game: Azahar
+looks under the running program's id, so X Legacy needs the pack added to it, not to X. REMOVE deletes the folder.
+Not yet tried on a device: whether a pack's pictures show is the emulator's work and needs the Thor.
 
 ## Pokemon Y (2026-11-15)
 
@@ -427,6 +498,75 @@ Sun boots that Moon save too and reads it at every address below (party, bag, My
   plus SOS sets; split by zone below.
 - The look: `CompanionSkins.POKEMON_SM` (the X menu's indigo bands round white rows over its cyan), `SmBag`, the party screen and
   the HUD in Sun's orange / Moon's indigo (`XyTint.SUN` / `MOON`).
+
+## Ultra Sun / Ultra Moon (2026-12-13, 1.7.2)
+
+Ultra Sun (`00040000001B5000`) and Ultra Moon (`00040000001B5100`), one title id each for every region: the US and European carts
+(the players' dumps, decrypted) run the same code (Ultra Sun's checked in memory: the code and the static module equal byte for
+byte). `GameKind.POKEMON_ULTRA_SUN` / `POKEMON_ULTRA_MOON` (`isUsum`, counted in `isSm`), `Gen6Reader.POKEMON_USUM`,
+`N3dsLayout.USUM`, the save X's format (0x40000) with a main of 0x6CC00.
+- Headless on the players' saves (`~/Downloads/3ds-saves/usum`: a player's Ultra Sun and Ultra Moon saves, an encounter pack): unlike Sun's
+  own save they boot in n3ds_dump. The static module at 0x008B2000 (`MODULE_ROOTS`), the modules Sun / Moon's names.
+- Fixed: the live party 0x33F7FA44 (Sun / Moon's shape), the bag 0x33011934 (seven pockets: PKHeX's MyItem7USUM, the Roto powers
+  the seventh), MyStatus 0x33012818, the live zone 0x300019CC; the save's other blocks as offsets from the bag (money, play time,
+  Pokédex, event work, the PC and its names). Through chains from Sun / Moon's roots: the X menu's byte [0x300002A0] +0x2A8, +0x239,
+  the hold byte [0x30001ABC] +0x7C, +0x14C (3 with a text box), the camera [0x300002A0] +0x2A8 then +0x378 (pitch / yaw in radians,
+  distance: ZOOM), the player's position [0x3000087C] +0xC (the camera's target, Sun / Moon's way, was empty in one save).
+  The same on Ultra Moon's save (name, zone 282, bag, camera, position, the party's checksums).
+- The battle is Sun / Moon's at their addresses (a Tapu Koko battle: dumps at the command menu 5, the moves 2, the bag 1 / 3, the
+  party 1 / 2, mid-turn 3; the battlers' records with the moves at +0x1FC) and so are the touch screen's places: FIGHT, the
+  return arrow, BAG and POKEMON each opened where `N3dsBattleTaps.SM` taps. `SmBattleDumpTest`'s POKEDAISY_USUM_DUMPS.
+- The cart (`N3dsLayout.USUM`): Sun / Moon's archives and formats, the text files moved (species 60, moves 118, items 40,
+  abilities 101, natures 92, types 112, places 72, item descriptions 39, categories 121, the Pokédex 124 / 125), the icons'
+  table in the code (`UsumIconTable`, scripts/n3ds_icons), the Town Map in `a/2/3/8`. Its zones renumbered (Route 1's grass 3,
+  Route 3 6, Kala'e Bay 8). `UsumCartTest` (the carts from RETAIL_ROM_DIR's `3ds/`).
+- The look: Sun / Moon's skin and bag; the party and the HUD in Ultra Sun's gold / Ultra Moon's azure (`XyTint.ULTRA_SUN` /
+  `ULTRA_MOON`, sampled off each X menu). The one-screen battle corner for all four Alola games is `SmBattleCorner` (the game's
+  plates and its column of move cards; the D-pad by their places, `DsBattleMenuState.sm`).
+- Not done: a trainer battle's FOE TEAM, SHINY ALERT, the foe's facts (as Sun / Moon), a double battle, Ultra Moon's battle
+  (its addresses agree with Ultra Sun's everywhere they were read).
+
+## More of the companion (2026-12-04)
+
+The gaps against the GBA games and the order of work are in `docs/plans/3ds-ds-parity.md`. What this round added:
+
+- **The save's blocks in memory** (`Gen6Reader.SaveBlocks`, on each game's `Config.save`): the games keep the whole
+  save in memory, block after block without the file's 0x200 padding, so each block's place is an offset from the bag's
+  base. Found headless with `n3ds_dump`: boot with a player's save, `dump`, then look every 0x200-aligned block of the
+  save file up in the dump (a 48-byte window each, then the named blocks whole). X / Y (the Legacy hacks 0x10 later with
+  their bag): play time +0x1170, Misc +0x3540 (money +8, badges +0xC), the boxes' layout +0x3684, the event flags
+  +0x13274, the Pokedex +0x1377C (caught bits +8, four seen sets of 0x60 after them), the 31 boxes +0x1F064. Omega Ruby /
+  Alpha Sapphire: +0x1178, +0x3548, +0x367C, +0x1326C, +0x13774, +0x2F8C4. Sun / Moon: the Pokedex +0x238C (caught +0x88,
+  seen sets of 0x8C from +0xF0, forms after the species), Misc +0x3688 (money +4, no badges), the layout +0x3918 (32
+  names, wallpapers +0x5C0, the current box +0x5E3), the 32 boxes +0x3F04, the play time +0x3FC58. Read back from
+  memory: 9,999,999 money, eight badges and the play times of the X and Omega Ruby saves.
+- **Trainer**: `readTrainer` (name, ID, gender, money, play time, badges, the Pokedex per species) -> the status bar's
+  money, HOME's TRAINER card and the plain CARD tab through a `TrainerGlance` on the snapshot (no card of ours is drawn
+  for a 3DS game).
+- **BOXES**: `readBoxes` / `decodeStored` (a PC record has no party stats: the level from its EXP on the species'
+  curve, the stats from base stats, IVs, EVs and nature), every fifth sample, decoded again only when the bytes changed.
+  A player's X save: 547 Pokemon, every one with a level, HP and types.
+- **The cart's other tables**: `Gen6Personal.info` (base stats, abilities, growth rate, where a form's own record is),
+  `Gen6Dex` (level-up moves and evolutions: the archives two and three after the moves', Sun / Moon's evolution entries
+  8 bytes with a form and a level), `Gen6Text`'s item descriptions (text file 99 / 117 / 35), species categories (2 / 2 /
+  116) and Pokedex text (6 and 7, one a version; Sun / Moon 119 and 120, blank outside Alola's own Pokedex).
+- **DEX, GUIDE, MAP, CARD tabs**: their own screens (`XyDex.kt`, `XyMapTab`, `GlanceCardScreen`), fed whole by the
+  session (`XyDexNow`, `XyGuideNow`, `XyMapNow`): the shared Pokedex tables aren't filled for a 3DS game, so the shared
+  DEX / GUIDE / LEARN pages don't apply. Giving 3DS games an entry into those tables (as the DS games' `gen4`) is what
+  LEARN, move advice and SPOILERS wait on.
+- **Playing**: fast-forward follows FF SPEED (it was a fixed 300%), SLOWMO HOLD halves the speed; RESTORE BACKUP lists
+  `n3ds/backups/<title id>`; a 3DS game's library menu drops SAVE FOLDER, CHEATS, LINK PLAY and SAVE EDITOR.
+- **The bag on the party** (2026-12-15, `N3dsBag` / `Gen6Items`): the item records are 36 bytes, one file an item, in the
+  archive eight after the moves' (X `a/2/2/0`, Omega Ruby `a/1/9/7`, Sun `a/0/1/9`); `Gen6Items`' header has the bytes. A
+  party member is its 0xE8-byte record plus 0x1C bytes of party stats at +0x158, each enciphered from the encryption
+  constant (`Gen6Reader.encrypt`); HP and status sit in the second, the held item and PP in the first, so a heal never
+  touches the checksummed record. Sun / Moon's bag words keep flags above the count (bit 30 = NEW): kept as they are.
+- **The party's order** (2026-12-15, `Gen6Reader.partyOrder`): 0x8C before the first record, six pointers to the slots'
+  objects (each 0x40 before its record), then a byte with how many there are. SWITCH in the game trades two pointers; the
+  records move only when the save is loaded again. Between a slot's record and its stats are heap headers, so `N3dsParty.swap`
+  trades the two blocks' contents, never the 0x1E4 bytes whole.
+- Not tried on a device: any of the above. Renders: `N3dsGamesCompanionScreenshotTest` (xMap, xBoxes with
+  POKEDAISY_XY_SAVE, xDex, xDexEntry, xGuide, xCard, xHome).
 
 ## Open
 

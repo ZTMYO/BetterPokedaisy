@@ -18,13 +18,13 @@ There are three ways, and you can mix them:
 
 - **The `FF` row** in the companion's `SETTINGS`: tap it to switch fast-forward `ON` or `OFF`. It stays the way you left it, even after you close the app.
 - **`FF TOGGLE`**, a hotkey that does the same thing. It's on the Tab key of a keyboard by default; you can put it on a controller button under `HOTKEYS`.
-- **`FF HOLD`**, a hotkey that fast-forwards only while you hold it: R2 on a controller, or the space bar. Let go and you're back to normal speed.
+- **`FF HOLD`**, a hotkey that fast-forwards only while you hold it: R2 on a controller, or the space bar. Let go and you're back to normal speed. While you hold it, a new press on the D-pad in a menu or a battle runs at normal speed for a moment (up to a quarter second), so a tap moves the cursor one place instead of skipping past what you wanted. Keep the direction held and fast-forward carries on. Walking around isn't slowed. In a game where PokeDaisy can't tell walking from a menu, such as a game it doesn't support, the D-pad never slows it.
 
 A short message on the game screen tells you what speed you're at whenever it changes. See [Controls, hotkeys and touch](controls.md) to change these buttons.
 
 ## How fast: FF SPEED
 
-`FF SPEED` sets how fast fast-forward goes: `1.5×`, `2×` (the default), `3×`, `4×`, `5×`, `6×`, `8×` or `10×`. `INFINITE` takes the cap off and runs as fast as your device can manage.
+`FF SPEED` sets how fast fast-forward goes: `1.25×`, `1.5×`, `2×` (the default), `3×`, `4×`, `5×`, `6×`, `8×` or `10×`. `INFINITE` takes the cap off and runs as fast as your device can manage.
 
 ![The FF SPEED pick-list open over the companion's SETTINGS, with speeds from INFINITE to 10×](shots/companion-settings-ffspeed.png "Picking a fast-forward speed")
 
@@ -55,7 +55,7 @@ The `SPEED CYCLE` hotkey (L2 on a controller, or the = key) steps through `1×`,
 
 ## Battles, text and menus at their own speed: SCENE SPEEDS
 
-`SCENE SPEEDS` (companion `SETTINGS` only, on the `SPEED OPTIONS` page) gives parts of the game a speed of their own. You can keep walking around at normal speed and still have battles go by at 2x, for example:
+`SCENE SPEEDS` (companion `SETTINGS` only, on the `SPEED OPTIONS` page; on the Linux, Steam Deck, Windows and Switch versions right under `GAME SPEED` in `FF / SPEED` for the Game Boy and Game Boy Advance games, on the DS games' `SPEED OPTIONS` page with the melonDS core, and in the 3DS games `BATTLE SPEED` and `MENU SPEED` alone) gives parts of the game a speed of their own. You can keep walking around at normal speed and still have battles go by at 2x, for example:
 
 - **`BATTLE SPEED`** covers the whole battle, from the first message to the last. Its bag and party screens follow `MENU SPEED` instead.
 - **`TEXT SPEED`** applies whenever a text box is open on the field: someone talking, a sign, a message after you pick something up. The words come out that much faster, close to instant text. The START menu counts too.
@@ -68,12 +68,12 @@ Each one is `SAME` (the default: it follows `GAME SPEED`, like walking around do
 
 ## Instant text
 
-Turn on `INSTANT TEXT` in the companion's `SETTINGS`, `GAMEPLAY` group, and the words in a text box appear at once, in conversations and in battles alike. Nothing else changes: the music and the rest of the game stay at their normal speed, and a box still waits for your press where the game would. That makes it different from `TEXT SPEED`, which runs the whole game faster while a box is up.
+Turn on `INSTANT TEXT` in the companion's `SETTINGS`, `GAMEPLAY` > `QUALITY OF LIFE`, and the words in a text box appear at once, in conversations and in battles alike. Nothing else changes: the music and the rest of the game stay at their normal speed, and a box still waits for your press where the game would. That makes it different from `TEXT SPEED`, which runs the whole game faster while a box is up.
 
 It changes the game while it runs, never your ROM file or your save, and you can switch it off at any time.
 
 > [!NOTE]
-> `INSTANT TEXT` works in FireRed, LeafGreen, Emerald, Ruby and Sapphire and in many hacks built on their code, and on the Game Boy in Red, Blue, Yellow, Gold, Silver and Crystal (every language PokeDaisy supports), Brown, Yellow Legacy, Crystal Clear and Crystal Legacy. On the DS it works in HeartGold, SoulSilver and Platinum in every language, whatever text speed the game is set to, with the `MELONDS` DS core (not `DSPERATE`). Where it can't work the row shows `N/A`.
+> `INSTANT TEXT` works in FireRed, LeafGreen, Emerald, Ruby and Sapphire and in many hacks built on their code. It also works in hacks made with the newest tools, which have an instant speed of their own that this setting turns on: Wishes of Tomorrow, Heart and Soul, Generation 3 Evolved and the 2026 edition of Team Rocket Edition, and newer hacks PokeDaisy has never seen. Hacks built a little earlier, like Lazarus or Emerald Seaglass, show `N/A`: use `TEXT SPEED` there. On the Game Boy it works in Red, Blue, Yellow, Gold, Silver and Crystal (every language PokeDaisy supports), Brown, Yellow Legacy, Crystal Clear, Crystal Legacy, Ambrosia and Green (Translated). On the DS it works in HeartGold, SoulSilver and Platinum in every language, whatever text speed the game is set to, on iPhone and iPad and on Android with any DS core. On Android it also works in the English Black, White, Black 2 and White 2 and in Boundless Black 2 (versions 1.0.9 and 1.1.0 and the Definitive Edition), on any DS core: a page of text comes up at once, and every wait for a button still happens. HG Reloaded prints text its own way, so there it shows `N/A`. Where it can't work the row shows `N/A`.
 
 ## Slow motion
 
@@ -85,13 +85,19 @@ For a slow pace that lasts, use `GAME SPEED` at `0.5×` or `0.25×` instead.
 
 Sped-up game music turns into chipmunk noise. `FF MUSIC` picks what you hear while fast-forwarding:
 
-- **`STEADY`** (the default) keeps the song playing at its normal speed and pitch while the game races. The song loops where the game loops it, and it carries on through menus when `SMART` slows the game down, instead of starting over.
+- **`STEADY`** (the default) keeps the song playing at its normal speed and pitch while the game races. You hear the music alone: the game's own sounds, like attacks and cries, come back at normal speed. The song loops where the game loops it, and it carries on through menus when `SMART` slows the game down, instead of starting over.
 - **`SPED-UP`** plays the game's own sound at the game's speed.
 - **`OFF`** is silence while fast-forwarding.
 
-`STEADY` works by preparing a clean recording of each song from your ROM, in the background. The first time you play a game, it goes through the game's songs once; a song that isn't ready yet is silent during fast-forward. Once a song is done, it's kept, so this only happens the first time you hear it.
+`FF MUSIC` counts for a `GAME SPEED` above `1×` too. `GAME SPEED` is kept for each game, so when a game starts at another speed than `1×`, or with fast-forward still on, a message says so and what you'll hear.
 
-The recordings take at most 1.5 GB of your device's storage for all your games together, and less when the device is short on space. When they reach that, the songs you haven't heard for the longest time make room. A song that was removed is recorded again the next time the game plays it, so it can be silent once more for a moment.
+`STEADY` is in the Android, iPhone and iPad apps, and in the [Linux and Windows version](linux.md) for the Game Boy, Game Boy Color and GBA games, and for DS games where the DS core is melonDS (on a Mac too). On the 3DS and the Nintendo Switch, `FF MUSIC` offers `SPED-UP` (the default there) and `OFF` only.
+
+On iPhone and iPad, `SPED-UP` is the default. Choose `STEADY` to keep supported Game Boy, Game Boy Color, GBA and DS songs at their original tempo. Once ready, the music keeps playing through `SMART` menus. `OFF` restores game sound whenever `SMART` returns to normal speed.
+
+In Game Boy, Game Boy Color and GBA games, `STEADY` works by preparing a clean recording of each song from your ROM, in the background. The first time you play a game, it goes through the game's songs once; a song that isn't ready yet is silent during fast-forward. Once a song is done, it's kept and starts playing right away whenever the game switches to it, so this only happens the first time you hear it. In DS games, `STEADY` runs a live secondary audio instance instead, so no recordings are stored and songs play right away.
+
+The Game Boy, Game Boy Color and GBA recordings take at most 1.5 GB of your device's storage for all your games together, and less when the device is short on space. When they reach that, the songs you haven't heard for the longest time make room. A song that was removed is recorded again the next time the game plays it, so it can be silent once more for a moment.
 
 > [!NOTE]
 > If a song sounds wrong or stays silent with `STEADY`, switch to `SPED-UP`, and let us know which game and where.
@@ -117,3 +123,5 @@ A save copied off a real cartridge can carry that cartridge's clock with it, and
 ## Rewind
 
 Missed a jump or walked into the wrong trainer? With `REWIND` on, holding the `REWIND HOLD` hotkey plays the last 20 seconds or so backwards. It's off by default and never touches your save file. It works in Game Boy, Game Boy Color and Game Boy Advance games, not DS games. See [Saves](saves.md) for how it works.
+
+Opening the quick menu or leaving the game stops a rewind in progress. Press again when you return to the game. If you hold the controller shortcut and the touch button together, rewind continues until you release both.

@@ -217,6 +217,22 @@ static void gb_icon_24(const uint32_t* small, uint32_t* out) {
     }
 }
 
+// A build matched to its neighbour's config by guess (pd_game.c's "unverified" ones): the icon tables its Game Freak
+// header names (gMonIconTable at 0x08000138, gMonIconPaletteIndices at 0x0800013C), which CFRU and in-place hacks keep
+// pointing at their own tables; the neighbour's addresses were a build off (Amethyst 1.4.3: every icon the next
+// species'). Only for plain 4-byte tables, and only when both words point into the ROM.
+static void header_tables(const struct pd_game* g, uint32_t* table, uint32_t* palIdx) {
+    const struct pd_config* cfg = g->cfg;
+    if (!g->guessed || cfg->monIconRecord || cfg->monIconPacked || cfg->monIconPalettes ||
+        (cfg->monIconStride && cfg->monIconStride != 4) || (cfg->monPalIdxStride && cfg->monPalIdxStride != 1)) return;
+    uint8_t h[8];
+    if (!pd_rom_read(g, 0x08000138u, h, 8)) return;
+    uint32_t t = u32le(h), p = u32le(h + 4);
+    if (!pd_rom_at(g, t, 4) || !pd_rom_at(g, p, 1)) return;
+    *table = t;
+    *palIdx = p;
+}
+
 static bool decode(const struct pd_game* g, int species, bool shiny, uint32_t* out) {
     const struct pd_config* cfg = g->cfg;
     if (cfg && cfg->gb) {  // a Game Boy cart's own 16x16 icon, as large in its 32x32 cell as a GBA icon's Pokémon (24 px)
@@ -231,7 +247,9 @@ static bool decode(const struct pd_game* g, int species, bool shiny, uint32_t* o
     uint32_t stride = (uint32_t) (cfg->monIconStride ? cfg->monIconStride : 4);
     uint32_t idxStride = (uint32_t) (cfg->monPalIdxStride ? cfg->monPalIdxStride : 1);
     uint8_t w[4], idx;
-    if (!pd_rom_read(g, cfg->monIconTable + (uint32_t) species * stride, w, 4)) return false;
+    uint32_t table = cfg->monIconTable, palIdx = cfg->monIconPaletteIndices;
+    header_tables(g, &table, &palIdx);
+    if (!pd_rom_read(g, table + (uint32_t) species * stride, w, 4)) return false;
     // Unbound's entries point at the tiles with their palette behind them (UnboundIconSource); Monomyth's at packed
     // blobs (MonomythIcons.kt).
     static uint8_t unpacked[MM_FRAME];
@@ -243,13 +261,17 @@ static bool decode(const struct pd_game* g, int species, bool shiny, uint32_t* o
         tiles = unpacked;
     }
     const uint8_t* raw;
-    if (record) {
+    if (record && cfg->monIconZaForms && ((species >= 254 && species <= 276) || (species >= 1294 && species <= 1313))) {
+        if (!pd_rom_read(g, palIdx + (uint32_t) species, &idx, 1) ||
+            !pd_rom_read(g, cfg->monIconPaletteTable + (uint32_t) idx * 8, w, 4)) return false;
+        raw = pd_rom_at(g, u32le(w), 32);
+    } else if (record) {
         raw = record + 1024;
     } else {
         if (cfg->monIconPalettes) {  // a palette per species; the shiny one's pointer follows
             if (!pd_rom_read(g, cfg->monIconPalettes + (uint32_t) species * stride + (shiny ? 4 : 0), w, 4)) return false;
         } else {
-            if (!pd_rom_read(g, cfg->monIconPaletteIndices + (uint32_t) species * idxStride, &idx, 1)) return false;
+            if (!pd_rom_read(g, palIdx + (uint32_t) species * idxStride, &idx, 1)) return false;
             if (cfg->monPalIdxMask) idx &= (uint8_t) cfg->monPalIdxMask;
             if (idx > 15 || !pd_rom_read(g, cfg->monIconPaletteTable + (uint32_t) idx * 8, w, 4)) return false;
         }
@@ -281,7 +303,10 @@ static bool decode(const struct pd_game* g, int species, bool shiny, uint32_t* o
 static const struct icon* icon_for(const struct pd_game* g, int species, bool shiny) {
     unsigned rom = pd_rom_id(g);
     for (int i = 0; i < CACHE; i++) {
-        if (cache[i].species == species && cache[i].shiny == shiny && cache[i].rom == rom) return &cache[i];
+        if (cache[i].species == species && cache[i].shiny == shiny && cache[i].rom == rom) {
+            // No shiny colours found the first time: the normal icon then, and every time after.
+            return cache[i].ok || !shiny ? &cache[i] : icon_for(g, species, false);
+        }
     }
     struct icon* e = &cache[nextSlot];
     nextSlot = (nextSlot + 1) % CACHE;
@@ -293,7 +318,15 @@ static const struct icon* icon_for(const struct pd_game* g, int species, bool sh
     return e;
 }
 
+const uint32_t* (*pd_mon_icon_hook)(int species, bool shiny);
+
+static const uint32_t* hooked_icon(const struct pd_game* g, int species, bool shiny) {
+    return pd_mon_icon_hook && !(g && g->cfg) && species > 0 ? pd_mon_icon_hook(species, shiny) : NULL;
+}
+
 const uint32_t* pd_mon_icon_pixels(const struct pd_game* g, int species, bool shiny) {
+    const uint32_t* own = hooked_icon(g, species, shiny);
+    if (own) return own;
     if (!pd_rom_id(g)) return NULL;
     const struct icon* icon = icon_for(g, species, shiny && species != PD_SPECIES_EGG);
     return icon->ok ? icon->px : NULL;
@@ -310,16 +343,20 @@ bool pd_draw_mon_icon_scaled(struct pd_canvas* c, const struct pd_game* g, int s
 
 bool pd_draw_mon_icon_shiny(struct pd_canvas* c, const struct pd_game* g, int species, bool shiny, int x, int y, int scale,
                             bool faded) {
-    if (!pd_rom_id(g)) return false;
-    const struct icon* e = icon_for(g, species, shiny && species != PD_SPECIES_EGG);
-    if (!e->ok) return false;
+    const uint32_t* px = hooked_icon(g, species, shiny);
+    if (!px) {
+        if (!pd_rom_id(g)) return false;
+        const struct icon* e = icon_for(g, species, shiny && species != PD_SPECIES_EGG);
+        if (!e->ok) return false;
+        px = e->px;
+    }
     if (scale < 1) scale = 1;
     for (int py = 0; py < PD_ICON * scale; py++) {
         int sy = y + py;
         if (sy < c->cy0 || sy >= c->cy1) continue;
-        for (int px = 0; px < PD_ICON * scale; px++) {
-            int sx = x + px;
-            uint32_t v = e->px[py / scale * PD_ICON + px / scale];
+        for (int qx = 0; qx < PD_ICON * scale; qx++) {
+            int sx = x + qx;
+            uint32_t v = px[py / scale * PD_ICON + qx / scale];
             if (v == CLEAR || sx < c->cx0 || sx >= c->cx1) continue;
             uint32_t* d = &c->px[sy * c->w + sx];
             if (faded) {
@@ -388,7 +425,16 @@ static bool decode_item(const struct pd_game* g, int item, uint32_t* out) {
     return true;
 }
 
+const uint32_t* (*pd_item_icon_hook)(int item);
+
 bool pd_draw_item_icon(struct pd_canvas* c, const struct pd_game* g, int item, int x, int y, bool faded) {
+    if (pd_item_icon_hook && !(g && g->cfg)) {
+        const uint32_t* art = item > 0 ? pd_item_icon_hook(item) : NULL;
+        for (int py = 0; art && py < PD_ITEM_ICON; py++)
+            for (int px = 0; px < PD_ITEM_ICON; px++)
+                if (art[py * PD_ITEM_ICON + px] >> 24) pd_fill(c, x + px, y + py, 1, 1, art[py * PD_ITEM_ICON + px] & 0xFFFFFF);
+        return art != NULL;
+    }
     if (!pd_rom_id(g)) return false;
     unsigned rom = pd_rom_id(g);
     struct item_icon* e = NULL;

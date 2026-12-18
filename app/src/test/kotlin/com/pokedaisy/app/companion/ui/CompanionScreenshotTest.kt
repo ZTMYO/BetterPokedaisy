@@ -1,6 +1,8 @@
 package com.pokedaisy.app.companion.ui
 
 import com.pokedaisy.app.companion.ui.theme.DarkMode
+import com.pokedaisy.app.companion.SharedSetting
+
 import androidx.compose.foundation.background
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -19,6 +21,7 @@ import com.pokedaisy.app.companion.data.MoveView
 import com.pokedaisy.app.companion.data.POCKET_ITEMS
 import com.pokedaisy.app.companion.data.POCKET_KEY_ITEMS
 import com.pokedaisy.app.companion.data.POCKET_POKE_BALLS
+import com.pokedaisy.app.companion.data.POCKET_TM_HM
 import com.pokedaisy.app.companion.data.SlotVerdict
 import com.pokedaisy.app.companion.data.SnapshotView
 import com.pokedaisy.app.companion.data.TypeMatchup
@@ -99,6 +102,7 @@ import com.pokedaisy.app.companion.data.resetNativeBagCache
 import com.pokedaisy.app.companion.ui.theme.AppTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -135,6 +139,7 @@ open class CompanionScreenshotTest {
     @Before
     fun game() {
         activeGame = GameKind.FIRERED
+        com.pokedaisy.app.companion.data.MoveSplit.use(null)
         // A retail() shot of another language leaves its ROM's globals behind (Japanese type names on SUGGESTIONS).
         romLanguage = 'E'
         romGameCode = ""
@@ -178,6 +183,37 @@ open class CompanionScreenshotTest {
 
     @Test fun party() = tab("PARTY")
 
+    /** VIEW MODERN's party, after the Switch games': the list on its band, the lead on the stage. */
+    @Test fun partyModern() = modern {
+        snapshot { CompanionScreen(SampleCompanion.snapshot.copy(pokedex = modernDex), SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "PARTY") }
+    }
+
+    /** VIEW MODERN with six: hurt, an egg, fainted, statuses. */
+    @Test fun partyModernFull() = modern {
+        listOf(16, 25, 7, 10).forEach { PokedexSource.reader?.let { _ -> PokedexSource.frontSprite(POKEDEX_FIRERED_REV1, it); DecompIconSource.get(it) } }
+        DecompIconSource.get(412)
+        snapshot { CompanionScreen(SampleCompanion.snapshot.copy(party = modernParty, pokedex = modernDex), SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "PARTY") }
+    }
+
+    /** VIEW MODERN's party in DARK MODE. */
+    @Test fun partyModernDark() = modern {
+        com.pokedaisy.app.companion.ui.theme.DarkMode.override = true
+        try { snapshot { CompanionScreen(SampleCompanion.snapshot.copy(party = modernParty, pokedex = modernDex), SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "PARTY") } }
+        finally { com.pokedaisy.app.companion.ui.theme.DarkMode.override = null }
+    }
+
+    /** VIEW MODERN's party list inside the summary's SWITCH and the bag's USE pick. */
+    @Test fun partyModernSwitch() = modern { partyDetailSwitch() }
+    @Test fun partyModernItemPick() = modern { itemsUsePick() }
+
+    private val modernParty get() = pickParty.map { it.copy(iconAsset = spriteAsset("pokemon", if (it.isEgg) 412 else it.species)) }
+    private val modernDex get() = com.pokedaisy.app.companion.data.PokedexState(POKEDEX_FIRERED_REV1, seen = setOf(4, 16), caught = setOf(4, 16), national = false)
+
+    private fun modern(run: () -> Unit) {
+        com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN
+        try { run() } finally { com.pokedaisy.app.companion.ui.theme.AppViews.override = null }
+    }
+
     /** PARTY before the player is in the game (the title screen: GameStart): the game's empty slots, PRESS START. */
     @Test fun waiting() {
         GameStart.waiting = true
@@ -194,6 +230,20 @@ open class CompanionScreenshotTest {
         SidePanelHost(window = true, onClose = {}, fullScreen = true) {
             CompanionScreen(SampleCompanion.snapshot, SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "SETTINGS")
         }
+    }
+
+    /** HOME (docs/plans/companion-home.md): the party, map, trainer card and clock, the shortcuts; DuoLite / RgDs / Wide re-run it. */
+    @Test fun home() {
+        val was = com.pokedaisy.app.companion.FlaggedFeatures.homeTab
+        com.pokedaisy.app.companion.FlaggedFeatures.homeTab = true   // else HOME isn't a tab and this drew PARTY
+        try {
+            snapshot {
+                CompanionScreen(
+                    SampleCompanion.snapshot, SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "HOME",
+                    achievements = SampleCompanion.Achievements(SampleCompanion.achievementsState),
+                )
+            }
+        } finally { com.pokedaisy.app.companion.FlaggedFeatures.homeTab = was }
     }
 
     /** MORE, left of the gear: the tabs off the bar (CARD, STATES; CHEEVOS with RetroAchievements) as app icons. */
@@ -222,9 +272,48 @@ open class CompanionScreenshotTest {
     /** NUZLOCKE on a full tab bar: the chip's label narrows to fit. */
     @Test fun nuzlockeOnBar() = nuzlockeShot("NUZLOCKE", listOf("PARTY", "DEX", "MAP", "ITEMS", "NUZLOCKE"))
 
+    /** SHINY HUNT (its flag on): a RESETS hunt for EMBERPUP's species (4), drawn in its shiny colours from the ROM. */
+    @Test fun hunt() = huntShot(com.pokedaisy.app.companion.data.Hunt(id = 1, method = com.pokedaisy.app.companion.data.HuntMethod.RESETS,
+        target = 4, targetName = "EMBERPUP", count = 4321, playMillis = 11_820_000))
+
+    /** An ENCOUNTERS hunt with a phase on the way (no reset buttons, a PHASES cell). */
+    @Test fun huntEncounters() = huntShot(com.pokedaisy.app.companion.data.Hunt(id = 1, target = 16, targetName = "SKYLARK", count = 12_480,
+        playMillis = 30_120_000, phases = listOf(com.pokedaisy.app.companion.data.HuntShiny(19, "NIBBLER", 2875, 2))))
+
+    /** MISSIONS over an invented log (InventedMissions): the story's line, then the missions, a reward first. */
+    @Test fun missions() = missionsShot()
+
+    /** MISSIONS with a checklist mission opened: its text, what's left, the items found and the ?????? still to find. */
+    @Test fun missionsOpen() = missionsShot(open = 2)
+
+    private fun missionsShot(open: Int? = null) {
+        val snap = com.pokedaisy.app.companion.data.InventedMissions.snapshot(SampleCompanion.snapshot)
+        try {
+            snapshot { MissionsScreen(snap.missions, initialOpen = open) }
+        } finally {
+            com.pokedaisy.app.companion.data.RomMissionText.source = null
+            com.pokedaisy.app.companion.data.RomMissionText.clear()
+        }
+    }
+
+    private fun huntShot(h: com.pokedaisy.app.companion.data.Hunt) {
+        com.pokedaisy.app.companion.FlaggedFeatures.shinyHunt = true
+        // Loaded before the shot (the tab loads it off the main thread).
+        PokedexSource.reader?.let { PokedexSource.huntSprite(modernDex.tables, h.target) }
+        val game = com.pokedaisy.app.companion.ShinyHunts.preview(com.pokedaisy.app.companion.data.HuntLog(listOf(h)))
+        try {
+            snapshot {
+                CompanionScreen(SampleCompanion.snapshot.copy(pokedex = modernDex), SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "HUNT")
+            }
+        } finally {
+            com.pokedaisy.app.companion.ShinyHunts.close(game)
+            com.pokedaisy.app.companion.FlaggedFeatures.shinyHunt = false
+        }
+    }
+
     private fun nuzlockeShot(tab: String, barTabs: List<String> = com.pokedaisy.app.companion.DEFAULT_COMPANION_TABS) {
         val party = SampleCompanion.snapshot.party.mapIndexed { i, m -> m.copy(personality = i + 1L, heldItemId = if (i == 1) 200 else 0) }
-        com.pokedaisy.app.companion.Nuzlocke.preview(
+        val preview = com.pokedaisy.app.companion.Nuzlocke.preview(
             com.pokedaisy.app.companion.data.NuzlockeRun(
                 encounters = listOf(
                     com.pokedaisy.app.companion.data.NuzlockeEncounter(89, "ROUTE 1", 16, com.pokedaisy.app.companion.data.NuzlockeOutcome.CAUGHT),
@@ -244,26 +333,18 @@ open class CompanionScreenshotTest {
                 CompanionScreen(SampleCompanion.snapshot.copy(party = party, regionMapSectionId = 88), SampleCompanion.Slots, SampleCompanion.Settings(barTabs), initialTab = tab)
             }
         } finally {
-            com.pokedaisy.app.companion.Nuzlocke.load(false, null, {}, {})
+            com.pokedaisy.app.companion.Nuzlocke.close(preview)
         }
     }
 
     /** SETTINGS > STATUS BAR > COMPANION: the game's status bar over the tabs. */
-    @Test fun partyStatusBar() {
-        CompanionStatusBar.shown = true
-        try {
-            snapshot {
-                CompanionScreen(SampleCompanion.snapshot, SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "PARTY", statusBar = {
-                    GameStatusBar("Pokémon FireRed", "PALLET TOWN", 3000, "12:34")
-                })
-            }
-        } finally { CompanionStatusBar.shown = false }
+    @Test fun partyStatusBar() = snapshot {
+        CompanionScreen(SampleCompanion.snapshot, SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = "PARTY", statusBar = {
+            GameStatusBar("Pokémon FireRed", "PALLET TOWN", 3000, "12:34")
+        })
     }
 
-    @Test fun yellowSettingsStatusBar() {
-        CompanionStatusBar.shown = true
-        try { yellow("yellow", "SETTINGS", statusBar = true) } finally { CompanionStatusBar.shown = false }
-    }
+    @Test fun yellowSettingsStatusBar() = yellow("yellow", "SETTINGS", statusBar = true)
 
     /** The TRAINER CARD, front and back, from the retail ROM and the FireRed fixture save. */
     @Test fun card() = cardShot(back = false)
@@ -344,6 +425,20 @@ open class CompanionScreenshotTest {
     @Test fun performanceOverlay() = performanceShot(open = false)
 
     @Test fun performanceOverlayOpen() = performanceShot(open = true)
+
+    /** SPEED ON SCREEN under FPS / CPU: FF at 4x (gold), then a slowed game (0.5x) and FF uncapped. */
+    @Test fun speedOnScreen() = snapshot {
+        androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF3A6E3C)),
+        ) {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                PerformanceOverlay(PerfReading(fps = 240f, cpu = 31)) { SpeedChip(4f, fastForward = true) }
+                SpeedChip(0.5f, fastForward = false)
+                SpeedChip(Float.POSITIVE_INFINITY, fastForward = true)
+                SpeedChip(1f, fastForward = false)   // nothing at 1x
+            }
+        }
+    }
 
     private fun performanceShot(open: Boolean) = snapshot {
         androidx.compose.foundation.layout.Box(
@@ -427,6 +522,12 @@ open class CompanionScreenshotTest {
         AppTheme { MonDetailScreen(SampleCompanion.snapshot.party, 0, {}, {}, initialShowStats = true) }
     }
 
+    /** The summary's DEX button (where the game has a Pokédex: [onOpenDex]), after STATS. */
+    @Test
+    fun partyDetailDex() = snapshot {
+        AppTheme { MonDetailScreen(SampleCompanion.snapshot.party, 0, {}, {}, onOpenDex = {}) }
+    }
+
     /** A Game Boy game's font, size and width over [content], as CompanionScreen provides them. */
     @androidx.compose.runtime.Composable
     private fun InGameFont(game: GameKind, content: @androidx.compose.runtime.Composable () -> Unit) =
@@ -497,6 +598,14 @@ open class CompanionScreenshotTest {
     }
 
     @Test fun partyDetailTake() = snapshot { AppTheme { MonDetailScreen(takeParty, 0, {}, {}, itemUse = takeUse) } }
+    @Test fun partyHealOnly() = snapshot { AppTheme {
+        MonDetailScreen(takeParty, 0, {}, {}, initialCenterMenu = true,
+            itemUse = object : com.pokedaisy.app.companion.ItemUse {
+                override fun canUse(itemId: Int) = false
+                override fun use(itemId: Int, done: (com.pokedaisy.app.companion.data.ItemUseOutcome) -> Unit) {}
+                override fun center() = com.pokedaisy.app.companion.CenterSupport(true, false, false, false)
+            })
+    } }
 
     /** ...and pops up what it did, like the bag's USE / GIVE. */
     @Test fun partyDetailTaken() = snapshot {
@@ -511,6 +620,20 @@ open class CompanionScreenshotTest {
 
     /** ...which asks first. */
     @Test fun partyDetailTradeEvolveAsk() = snapshot { AppTheme { MonDetailScreen(takeParty, 0, {}, {}, itemUse = evolveUse, initialEvolveAsk = true) } }
+
+    /** QUICK HATCH (QuickHatch.kt): an Egg's summary has HATCH... */
+    @Test fun partyDetailHatch() = snapshot { AppTheme { MonDetailScreen(eggParty, 0, {}, {}, itemUse = hatchUse) } }
+
+    /** ...which asks first. */
+    @Test fun partyDetailHatchAsk() = snapshot { AppTheme { MonDetailScreen(eggParty, 0, {}, {}, itemUse = hatchUse, initialHatchAsk = true) } }
+
+    private val eggParty get() = takeParty.mapIndexed { i, m -> if (i == 0) m.copy(isEgg = true) else m }
+
+    private val hatchUse = object : com.pokedaisy.app.companion.ItemUse {
+        override fun canUse(itemId: Int) = false
+        override fun use(itemId: Int, done: (com.pokedaisy.app.companion.data.ItemUseOutcome) -> Unit) {}
+        override fun canHatch() = true
+    }
 
     private val evolveUse = object : com.pokedaisy.app.companion.ItemUse {
         override fun canUse(itemId: Int) = false
@@ -558,6 +681,102 @@ open class CompanionScreenshotTest {
         }
     }
 
+    /** The bag's TM row in Black 2: who can learn the TM, from the cart's machines and move records. */
+    @Test
+    fun black2TmRow() {
+        activeGame = GameKind.BLACK2
+        romLanguage = 'E'
+        romGameCode = ""
+        val rom = java.io.File(java.io.File(java.io.File(RETAIL_ROM_DIR).parentFile, "nds"), "Pokemon - Black Version 2 (USA, Europe) (NDSi Enhanced) [b].nds")
+        val dir = kotlin.io.path.createTempDirectory("nds-art").toFile()
+        try {
+            if (!rom.isFile || !com.pokedaisy.app.companion.data.NdsArt.extractTo(rom.toOkioPath(), dir.toOkioPath())) return
+            com.pokedaisy.app.companion.data.NdsArt.dir = dir.toOkioPath()
+            val t = com.pokedaisy.app.companion.data.readGen5Telemetry(FixtureMemoryReader.load("black2"), com.pokedaisy.app.companion.data.GEN5_BLACK2)
+            val v = buildSnapshotView(t).copy(game = GameKind.BLACK2)
+            v.party.forEach { m -> m.iconAsset?.let { GameArt.get(it) } }
+            val tables = v.pokedex?.tables ?: return
+            val ctx = LearnContext(tables, v.guideTables, v.items, showHints = true)
+            val tms = v.items.filter { com.pokedaisy.app.companion.data.MoveLearning.isTm(it.itemId) }
+            // Worked out in the background in the app: here before the frame.
+            tms.forEach { com.pokedaisy.app.companion.data.MoveLearning.learners(tables, v.guideTables, v.party, it.itemId) }
+            val names = com.pokedaisy.app.companion.data.MoveLearning.tmMoveNames(tables)
+            snapshot {
+                AppTheme {
+                    ItemsScreen(tms, Modifier.fillMaxSize(), initialItemId = tms.firstOrNull()?.itemId, tmMoves = names,
+                        itemExtra = { item, text, shadow -> TmLearnersRow(ctx, v.party, item, text, shadow, rememberGbaTextMetrics()) })
+                }
+            }
+        } finally {
+            com.pokedaisy.app.companion.data.NdsArt.dir = null
+            dir.deleteRecursively()
+        }
+    }
+
+    /** LEARN in Black 2: the next level-up moves and the bag's TMs from the cart, with the verdicts from its move records. */
+    @Test
+    fun partyDetailLearnBlack2() {
+        activeGame = GameKind.BLACK2
+        romLanguage = 'E'
+        romGameCode = ""
+        val rom = java.io.File(java.io.File(java.io.File(RETAIL_ROM_DIR).parentFile, "nds"), "Pokemon - Black Version 2 (USA, Europe) (NDSi Enhanced) [b].nds")
+        val dir = kotlin.io.path.createTempDirectory("nds-art").toFile()
+        try {
+            if (rom.isFile && com.pokedaisy.app.companion.data.NdsArt.extractTo(rom.toOkioPath(), dir.toOkioPath())) com.pokedaisy.app.companion.data.NdsArt.dir = dir.toOkioPath()
+            val t = com.pokedaisy.app.companion.data.readGen5Telemetry(FixtureMemoryReader.load("black2"), com.pokedaisy.app.companion.data.GEN5_BLACK2)
+            val v = buildSnapshotView(t).copy(game = GameKind.BLACK2)
+            v.party.forEach { m -> m.iconAsset?.let { GameArt.get(it) } }
+            val tables = v.pokedex?.tables ?: return
+            val ctx = LearnContext(tables, v.guideTables, v.items, showHints = com.pokedaisy.app.companion.data.MoveLearning.advises)
+            // Worked out in the background in the app: here before the frame, so the list shows rather than LOADING.
+            com.pokedaisy.app.companion.data.MoveLearning.options(tables, v.guideTables, v.party[0], v.items)
+            snapshot { AppTheme { MonDetailScreen(v.party, 0, {}, {}, learn = ctx, initialLearnPick = 0) } }
+        } finally {
+            com.pokedaisy.app.companion.data.NdsArt.dir = null
+            dir.deleteRecursively()
+        }
+    }
+
+    /** LEARN in Yellow / Crystal: the next level-up moves and the bag's TMs from the cart (GbLearnsets), no verdicts. */
+    @Test fun partyDetailLearnYellow() = gbLearn(GameKind.YELLOW, "yellow", "Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced).gb")
+    @Test fun partyDetailLearnCrystal() = gbLearn(GameKind.CRYSTAL, "crystal", "Pokemon - Crystal Version (USA, Europe) (Rev 1).gbc")
+
+    private fun gbLearn(game: GameKind, fixture: String, romFile: String) {
+        activeGame = game
+        romLanguage = 'E'
+        romGameCode = ""
+        val rom = java.io.File(java.io.File(java.io.File(RETAIL_ROM_DIR).parentFile, "gbc"), romFile)
+        if (!rom.isFile) return
+        val bytes = rom.readBytes()
+        com.pokedaisy.app.companion.data.Gen1Dex.rom = bytes
+        val t = if (game == GameKind.YELLOW) {
+            com.pokedaisy.app.companion.data.Gen1Art.extractTo(bytes, RomArt.dirOverride!!)
+            com.pokedaisy.app.companion.data.readGen1Telemetry(FixtureMemoryReader.load(fixture), com.pokedaisy.app.companion.data.GEN1_YELLOW)
+        } else {
+            com.pokedaisy.app.companion.data.Gen2Art.extractTo(bytes, RomArt.dirOverride!!)
+            com.pokedaisy.app.companion.data.activeGen2 = com.pokedaisy.app.companion.data.GEN2_CRYSTAL
+            com.pokedaisy.app.companion.data.readGen2Telemetry(FixtureMemoryReader.load(fixture), com.pokedaisy.app.companion.data.GEN2_CRYSTAL)
+        }
+        val v = buildSnapshotView(t).copy(game = game)
+        v.party.forEach { m -> m.iconAsset?.let { GameArt.get(it) } }
+        val tables = v.pokedex?.tables ?: return
+        val ctx = LearnContext(tables, v.guideTables, v.items, showHints = com.pokedaisy.app.companion.data.MoveLearning.advises)
+        // Worked out in the background in the app: here before the frame, so the list shows rather than LOADING.
+        // The first one with something to learn (Yellow's PIKACHU is Lv100 and learns none of the bag's HMs).
+        val index = v.party.indices.firstOrNull {
+            com.pokedaisy.app.companion.data.MoveLearning.options(tables, v.guideTables, v.party[it], v.items).isNotEmpty()
+        } ?: 0
+        snapshot {
+            AppTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.pokedaisy.app.companion.ui.theme.LocalGameFont provides com.pokedaisy.app.companion.ui.theme.rememberGameFont(game),
+                    com.pokedaisy.app.companion.ui.theme.LocalGameTextScale provides com.pokedaisy.app.companion.ui.theme.gameTextScale(game),
+                    com.pokedaisy.app.companion.ui.theme.LocalGameFontWidth provides com.pokedaisy.app.companion.ui.theme.gameFontWidth(game),
+                ) { MonDetailScreen(v.party, index, {}, {}, learn = ctx, initialLearnPick = 0) }
+            }
+        }
+    }
+
     /** BATTLE STYLE > GEN 5: your turn, then the move plates (the same states the GEN 4 buttons have). */
     @Test fun battleControlsGen5() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT)
 
@@ -565,20 +784,74 @@ open class CompanionScreenshotTest {
 
     @Test fun battleControlsGen5Waiting() = gen5Shot(0)
 
-    private fun gen5Shot(state: Int) = paparazzi.snapshot {
+    /** BATTLE STYLE > GEN 4's moves, with BATTLE HINTS' numbers (a single battle: damage, hits to faint, BEST). */
+    @Test fun battleModernMoves() = modernMoves(com.pokedaisy.app.companion.ui.theme.AppFont.MODERN)
+    /** VIEW MODERN with a pixel FONT TYPE: the type tags at their usual size. */
+    @Test fun battleModernMovesPixelFont() = modernMoves(com.pokedaisy.app.companion.ui.theme.AppFont.PIXEL)
+    private fun modernMoves(font: com.pokedaisy.app.companion.ui.theme.AppFont) = modern {
+        com.pokedaisy.app.companion.ui.theme.AppFonts.override = font
+        try { gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4) } finally { com.pokedaisy.app.companion.ui.theme.AppFonts.override = null }
+    }
+    @Test fun battleControlsMoves() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4)
+    // Hold to preview: the first move held (the card below), then a teammate in the party picker.
+    @Test fun battleControlsMoveHold() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, previewHeld = 0)
+    @Test fun battleGen5MoveHold() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT, previewHeld = 2)
+    @Test fun battleGen5PartyHold() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_PARTY_OPEN, previewHeld = 1)
+    @Test fun battleControlsPartyHold() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_PARTY_OPEN, com.pokedaisy.app.companion.BattleStyle.GEN4, previewHeld = 1)
+
+    @Test fun battleControlsUndo() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, undo = 2)
+    @Test fun battleGen5Undo() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, undo = 2)
+
+    /** ONE-TAP MOVES with BATTLE HINTS: the battle numbers' strip, each move's turn result and the switch-in on POKéMON. */
+    @Test fun battleOneTap() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, oneTap = true)
+    @Test fun battleOneTapEffects() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, oneTap = true, effects = true)
+    @Test fun battleGen5OneTapEffects() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, oneTap = true, effects = true)
+    @Test fun battleOneTapSpoilers() = hidingSpoilers { battleOneTap() }
+    /** Nearly fainted and slower: the coach says switch and POKéMON carries the better switch-in. */
+    @Test fun battleOneTapSwitch() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, oneTap = true, activeHp = 2)
+    @Test fun battleGen5OneTap() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, oneTap = true)
+    /** ONE-TAP MOVES with turns to take back: the UNDO plate at the end of the coach's row. */
+    @Test fun battleGen5OneTapUndo() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, oneTap = true, undo = 2)
+    /** ONE-TAP MOVES alone: the moves on the menu, no advice line, foe card or turn results. */
+    @Test fun battleOneTapNoCoach() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, oneTap = true, coach = false)
+    /** BATTLE COACH without ONE-TAP MOVES: the advice line on the action menu ... */
+    @Test fun battleCoachMenu() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, coach = true)
+    /** ... and the foe card and turn results over FIGHT's moves. */
+    @Test fun battleCoachFight() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT, com.pokedaisy.app.companion.BattleStyle.GEN4, coach = true)
+    @Test fun battleGen5CoachMenu() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT, coach = true)
+    @Test fun battleGen5CoachFight() = gen5Shot(com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT, coach = true)
+
+    private fun gen5Shot(state: Int, style: com.pokedaisy.app.companion.BattleStyle = com.pokedaisy.app.companion.BattleStyle.GEN5, previewHeld: Int? = null, undo: Int = 0, oneTap: Boolean = false, activeHp: Int? = null, effects: Boolean = false, coach: Boolean = oneTap) = paparazzi.snapshot {
         AppTheme {
-            val party = SampleCompanion.snapshot.party
+            // A losing race: the bench's stats read, so a switch-in can be ranked.
+            val party = SampleCompanion.snapshot.party.let { p ->
+                // Moves with effects the numbers count: one that faints its user, fixed damage, two hits, a charge.
+                if (!effects) p else p.mapIndexed { i, m -> if (i != 0) m else m.copy(moves = listOf(
+                    MoveView("Selfdestruct", "Normal", 5, 200, id = 120), MoveView("Seismic Toss", "Fighting", 20, 1, id = 69),
+                    MoveView("Double Kick", "Fighting", 30, 30, id = 24), MoveView("SolarBeam", "Grass", 10, 120, id = 76),
+                )) }
+            }.let { p ->
+                if (activeHp == null) p
+                else p + p[0].copy(personality = 42, level = p[0].level + 4, hp = p[0].maxHp, battleStats = null, stats = p[0].stats?.copy(stats = listOf(60, 60, 60, 70, 60, 60)))
+            }
             val input = object : com.pokedaisy.app.companion.BattleInput {
                 override val busy = false
                 override fun selectAction(actionIndex: Int) {}
                 override fun selectMove(moveIndex: Int) {}
                 override fun back() {}
+                override val canSwitch = true
+                override val undoTurns = undo
             }
-            BattleControlsScreen(
-                activeMon = party[0].withMovesVs(party[1]), battleInput = input, battleInputState = state, party = party,
-                modifier = Modifier.padding(12.dp), foeParty = party.take(3),
-                style = com.pokedaisy.app.companion.BattleStyle.GEN5,
-            )
+            // Battle stats, so the moves show their numbers against the foe.
+            val foe = party[1].copy(battleStats = listOf(30, 60, 40, 60, 60))
+            CompanionScreenSize {
+                BattleControlsScreen(
+                    activeMon = party[0].copy(battleStats = listOf(30, 22, 48, 28, 26)).let { a -> activeHp?.let { a.copy(hp = it, battleStats = listOf(30, 22, 10, 28, 26)) } ?: a }.withMovesVs(foe), battleInput = input, battleInputState = state, party = party,
+                    modifier = Modifier.padding(12.dp), foeParty = party.take(3),
+                    style = style, foe = foe, singleBattle = true, previewHeld = previewHeld,
+                    active = listOf(party[0].let { a -> activeHp?.let { a.copy(hp = it) } ?: a }), oneTapMoves = oneTap, battleCoach = coach,
+                )
+            }
         }
     }
 
@@ -602,6 +875,12 @@ open class CompanionScreenshotTest {
     @Test
     fun battleFocus() = trainerBattle(foeDetails = false, focus = true)
 
+    /** BATTLE FOCUS and FOE DETAILS with SETTINGS > FOE IVS on: the nature and each stat's IV beside the foe's stats. */
+    @Test
+    fun battleFocusFoeIvs() = trainerBattle(foeDetails = false, focus = true, ivs = true)
+    @Test
+    fun battleInfoFoeDetailsIvs() = trainerBattle(foeDetails = true, ivs = true)
+
     /** FOE DETAILS in a double battle: two sprites / HP bars on the player's strip, two foe cards. */
     @Test
     fun battleInfoFoeDetailsDouble() = snapshot {
@@ -618,8 +897,8 @@ open class CompanionScreenshotTest {
         }
     }
 
-    private fun trainerBattle(foeDetails: Boolean, focus: Boolean = false) = snapshot {
-        AppTheme {
+    private fun trainerBattle(foeDetails: Boolean, focus: Boolean = false, ivs: Boolean = false) = snapshot {
+        AppTheme { androidx.compose.runtime.CompositionLocalProvider(LocalFoeIvs provides ivs) {
             fun foe(species: Int, level: Int, hp: Int, maxHp: Int): MonView {
                 val mu = com.pokedaisy.app.companion.data.typeMatchups(
                     com.pokedaisy.app.companion.data.typeIdOf("Rock"),
@@ -636,11 +915,15 @@ open class CompanionScreenshotTest {
                     // Brock's Onix after a Harden: Defense +1.
                     abilityName = "STURDY", heldItem = "",
                     battleStats = listOf(18, 41, 21, 13, 16), statStages = listOf(0, 1, 0, 0, 0, 0, 0),
+                    // Its IVs (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def) and a Bold nature.
+                    stats = com.pokedaisy.app.companion.data.MonStats(listOf(12, 7, 31, 20, 3, 25), List(6) { 0 }, 5, listOf(40, 18, 41, 21, 13, 16)),
                 )
             }
             val team = listOf(foe(74, 12, 0, 33), foe(95, 14, 21, 40), foe(74, 12, 33, 33))
             val me = SampleCompanion.snapshot.party[0].withMovesVs(team[1])
                 .let { it.copy(moves = it.moves.mapIndexed { i, mv -> if (i == 1) mv.copy(pp = 0) else mv }) }
+                // The battle's stats: damage ranges, hits to faint the Onix, BEST and who moves first.
+                .copy(battleStats = listOf(24, 20, 30, 26, 22), statStages = List(7) { 0 })
             if (focus) BattleFocusScreen(
                 team[1], party = SampleCompanion.snapshot.party, battlePlayer = listOf(me), playerBattlers = listOf(0),
                 showHints = true, onBack = {}, foeTeam = team, seenFoes = setOf(0, 1), shownFoe = 1,
@@ -649,14 +932,14 @@ open class CompanionScreenshotTest {
                 foeTeam = team, seenFoes = setOf(0, 1), shownFoe = 1,
                 foeDetails = foeDetails, onToggleFoeDetails = {},
             )
-        }
+        } }
     }
 
     @Test
     fun battleSuggestions() = snapshot {
         AppTheme {
             val party = SampleCompanion.snapshot.party
-            SuggestionsScreen(party, foe = party[1], onBack = {}, onShowInfo = {}, active = listOf(party[0]))
+            SuggestionsScreen(party, foe = party[1].copy(battleStats = listOf(30, 60, 40, 60, 60)), onBack = {}, onShowInfo = {}, active = listOf(party[0]), numbers = true)
         }
     }
 
@@ -857,6 +1140,18 @@ open class CompanionScreenshotTest {
 
     // Heart and Soul's GUIDE from the real save (NEW BARK TOWN, no badges): its
     // area data, FALKNER next, and the WHERE IS generated from the area data.
+    /** Quetzal's HERE on Route 106 (GitHub #1441): the beach's SAND list beside SURFING and the rods, Quetzal's own odds. */
+    @Test fun quetzalGuideHereSand() = retailGuide(
+        "quetzal", com.pokedaisy.app.companion.data.NATIVE_QUETZAL, "Pokemon Quetzal (Alpha 9.0) (English).gba", "HERE",
+        kind = GameKind.QUETZAL, place = { it.copy(mapGroup = 0, mapNum = 21) },
+    )
+
+    /** Emerald's HERE on Route 124: DIVING, what its underwater map (0.50) holds, under SURFING. */
+    @Test fun emeraldGuideHereDiving() = retailGuide(
+        "emerald_vanilla", com.pokedaisy.app.companion.data.NATIVE_EMERALD_RETAIL, "Pokemon - Emerald Version (USA, Europe).gba", "HERE",
+        kind = GameKind.EMERALD, place = { it.copy(mapGroup = 0, mapNum = 39) },
+    )
+
     @Test fun hnsGuideHere() = retailGuide("heart_and_soul", NATIVE_HEART_AND_SOUL, HNS_ROM, "HERE", kind = GameKind.HEART_AND_SOUL)
     @Test fun hnsGuideNextBoss() =
         retailGuide("heart_and_soul", NATIVE_HEART_AND_SOUL, HNS_ROM, "NEXT BOSS", "NEXT BOSS/NEXT: LEADER FALKNER/POKéMON 1/LV 8" to 2, GameKind.HEART_AND_SOUL)
@@ -893,7 +1188,7 @@ open class CompanionScreenshotTest {
 
     private fun retailGuide(
         fixture: String, cfg: NativeConfig, romFile: String, page: String, open: Pair<String, Int>? = null,
-        kind: GameKind = GameKind.EMERALD,
+        kind: GameKind = GameKind.EMERALD, place: ((SnapshotView) -> SnapshotView)? = null,
     ) {
         val rom = RomFileReader.load(RETAIL_ROM_DIR + romFile) ?: return
         activeGame = kind
@@ -907,12 +1202,13 @@ open class CompanionScreenshotTest {
         romGameCode = cfg.gameCode
         resetNativeBagCache()
         val v = buildSnapshotView(readNativeTelemetry(rom.withRam(FixtureMemoryReader.load(fixture)), cfg)).copy(game = kind)
+            .let { place?.invoke(it) ?: it }
         PokedexSource.reader = rom
         DecompIconSource.reader = rom
         DecompIconSource.tables = cfg.iconTables
         val live = v.guideTables!!
         GuideRomSource.encounters(live, v.mapGroup, v.mapNum)?.let { e ->
-            (e.grass + e.water + e.oldRod + e.goodRod + e.superRod).forEach { DecompIconSource.get(it.species) }
+            (e.grass + e.sand + e.water + e.oldRod + e.goodRod + e.superRod).forEach { DecompIconSource.get(it.species) }
         }
         v.pokedex?.let { PokedexSource.nationalOf(it.tables, 1) }
         v.progress?.let { p -> gameGuide(guideId(kind, live))?.bosses?.forEach { b -> b.trainers(p).forEach { GuideRomSource.party(live, it) } } }
@@ -1024,6 +1320,94 @@ open class CompanionScreenshotTest {
         }
     }
 
+    /** SPOILERS on HIDE (Spoilers.preview): the party's CHARIZARD at Lv 36 is what the companion has read. */
+    private fun hidingSpoilers(levels: Map<Int, Int> = mapOf(6 to 36), body: () -> Unit) {
+        com.pokedaisy.app.companion.FlaggedFeatures.spoilerFree = true
+        val g = com.pokedaisy.app.companion.Spoilers.preview(com.pokedaisy.app.companion.Spoilers.HIDE, levels = levels)
+        try { body() } finally {
+            com.pokedaisy.app.companion.Spoilers.close(g)
+            com.pokedaisy.app.companion.FlaggedFeatures.spoilerFree = false
+        }
+    }
+
+    /** The DEX while hiding: unseen entries are "-----" with no picture. */
+    @Test fun dexSpoilers() = hidingSpoilers {
+        snapshot {
+            AppTheme {
+                val dex = SampleCompanion.snapshot.pokedex!!
+                PokedexScreen(dex, DexUiState(androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 140)))
+            }
+        }
+    }
+
+    /** An unseen entry's page: shut, SHOW IT. */
+    @Test fun dexEntrySpoilers() = hidingSpoilers {
+        snapshot {
+            AppTheme {
+                val dex = SampleCompanion.snapshot.pokedex!!
+                val ui = DexUiState(androidx.compose.foundation.lazy.rememberLazyListState())
+                val unseen = (1..151).first { it !in dex.seen }
+                ui.open = unseen
+                PokedexEntryScreen(dex, ui, unseen)
+            }
+        }
+    }
+
+    /** CHARMANDER's EVOLVE and MOVES while hiding: the family seen, the moves past Lv 36 still ???. */
+    @Test fun dexEvolveSpoilers() = hidingSpoilers { dexSection(4, DexSection.EVOLVE) }
+    /** MUDKIP's MOVES (the retail Emerald ROM's) while hiding, the player's at Lv 16: the moves after are ???. */
+    @Test fun dexMovesSpoilers() {
+        val shot = emeraldDex() ?: return
+        val mudkip = PokedexSource.speciesFor(POKEDEX_EMERALD, 258)
+        val g = com.pokedaisy.app.companion.data.GUIDE_TABLES_EMERALD
+        com.pokedaisy.app.companion.data.DexDetails.levelUp(POKEDEX_EMERALD, g, mudkip)
+        com.pokedaisy.app.companion.data.DexDetails.teachable(POKEDEX_EMERALD, g, mudkip)
+        hidingSpoilers(mapOf(mudkip to 16)) {
+            snapshot {
+                AppTheme {
+                    val ui = DexUiState(androidx.compose.foundation.lazy.rememberLazyListState())
+                    ui.open = 258
+                    ui.section = DexSection.MOVES
+                    PokedexEntryScreen(shot.pokedex!!, ui, 258, guide = g)
+                }
+            }
+        }
+    }
+
+    private fun dexSection(entry: Int, section: DexSection) = snapshot {
+        AppTheme {
+            val dex = SampleCompanion.snapshot.pokedex!!
+            val ui = DexUiState(androidx.compose.foundation.lazy.rememberLazyListState())
+            ui.open = entry
+            ui.section = section
+            PokedexEntryScreen(dex, ui, entry, guide = SampleCompanion.snapshot.guideTables)
+        }
+    }
+
+    /** Heart and Soul's NEXT BOSS while hiding: FALKNER only, the rest a count. */
+    @Test fun hnsGuideNextBossSpoilers() = hidingSpoilers { hnsGuideNextBoss() }
+
+    /** EVOLUTIONS while hiding: the special ones not seen are ???. */
+    @Test fun guideEvolutionsSpoilers() = hidingSpoilers { guideShot("EVOLUTIONS", "EVOLUTIONS/YOUR PARTY/PIDGEY/null" to 2) }
+
+    /** The question on the companion's screen. */
+    @Test fun spoilerAsk() = snapshot {
+        AppTheme {
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF6C8CB0)).padding(16.dp),
+                contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+            ) {
+                FeatureTipCard(
+                    spoilerAskText(), androidx.compose.ui.Modifier.fillMaxWidth(), left = 0.7f, roomy = true, maxWidth = 1200.dp,
+                    badge = "NEW", noLabel = "SHOW EVERYTHING",
+                )
+            }
+        }
+    }
+
+    /** FOE DETAILS while hiding: the foe's matchups, none of its ability, item, stats or moves. */
+    @Test fun battleInfoFoeDetailsSpoilers() = hidingSpoilers { battleInfoFoeDetails() }
+
     /** The trainer's party for the FOE TEAM shots: GEODUDE fainted, ONIX out, two more unseen. */
     private val foes = listOf(
         MonView(74, "GEODUDE", 12, 0, 30, "", listOf("Rock", "Ground"), spriteAsset("pokemon", 74)),
@@ -1086,6 +1470,8 @@ open class CompanionScreenshotTest {
     @Test fun radicalRedV41Party() =
         retail("radical_red", NATIVE_RADICAL_RED_V4_1, "Pokemon Radical Red (v4.1).gba", GameKind.RADICAL_RED, "PARTY", art = true)
     @Test fun heartAndSoulParty() = retail("heart_and_soul", NATIVE_HEART_AND_SOUL, HNS_ROM, GameKind.HEART_AND_SOUL, "PARTY", art = true)
+    @Test fun unboundTrainer() = retail("unbound_trainer", NATIVE_UNBOUND_WITH_DEX, "Pokemon Unbound (v2.1.1.1).gba", GameKind.UNBOUND, "BATTLE", art = true)
+    @Test fun unboundTrainerNext() = retail("unbound_trainer_next", NATIVE_UNBOUND_WITH_DEX, "Pokemon Unbound (v2.1.1.1).gba", GameKind.UNBOUND, "BATTLE", art = true)
     @Test fun unboundParty() = retail("unbound", NATIVE_UNBOUND_WITH_DEX, "Pokemon Unbound (v2.1.1.1).gba", GameKind.UNBOUND, "PARTY", art = true)
     @Test fun odysseyParty() = retail("odyssey", NATIVE_ODYSSEY, "Pokemon Odyssey (v4.1.1).gba", GameKind.ODYSSEY, "PARTY", art = true)
     @Test fun radicalRedItems() = retail("radical_red_1636", NATIVE_RADICAL_RED_V4_1, RR_ROM, GameKind.RADICAL_RED, "ITEMS")
@@ -1127,6 +1513,13 @@ open class CompanionScreenshotTest {
     @Test fun heartAndSoulMap() = retail("heart_and_soul", NATIVE_HEART_AND_SOUL, "Pokemon Heart and Soul (v2.0.6).gba", GameKind.HEART_AND_SOUL, "MAP", art = true)
     @Test fun emeraldRogueDex() = hackDex("emerald_rogue", NATIVE_EMERALD_ROGUE, "Pokemon Emerald Rogue (v2.2.1-EX).gba", GameKind.EMERALD_ROGUE)
     @Test fun emeraldRogueDexEntry() = hackDex("emerald_rogue", NATIVE_EMERALD_ROGUE, "Pokemon Emerald Rogue (v2.2.1-EX).gba", GameKind.EMERALD_ROGUE, 744)
+    // Its Vanilla build: retail Emerald's ids, its own items (the emerald_rogue_vanilla fixtures, a new game played headless).
+    @Test fun emeraldRogueVanillaParty() = retail("emerald_rogue_vanilla", RGV, RGV_ROM, GameKind.EMERALD_ROGUE, "PARTY", art = true)
+    @Test fun emeraldRogueVanillaItems() = retail("emerald_rogue_vanilla", RGV, RGV_ROM, GameKind.EMERALD_ROGUE, "ITEMS", art = true)
+    @Test fun emeraldRogueVanillaMap() = retail("emerald_rogue_vanilla", RGV, RGV_ROM, GameKind.EMERALD_ROGUE, "MAP", art = true)
+    @Test fun emeraldRogueVanillaBattle() = retail("emerald_rogue_vanilla_battle", RGV, RGV_ROM, GameKind.EMERALD_ROGUE, "BATTLE", art = true)
+    @Test fun emeraldRogueVanillaDex() = hackDex("emerald_rogue_vanilla", RGV, RGV_ROM, GameKind.EMERALD_ROGUE)
+    @Test fun emeraldRogueVanillaDexEntry() = hackDex("emerald_rogue_vanilla", RGV, RGV_ROM, GameKind.EMERALD_ROGUE, 25)
     @Test fun imperiumGuideBoss() = retailGuide("imperium", NATIVE_IMPERIUM, IMPERIUM_ROM, "NEXT BOSS", kind = GameKind.IMPERIUM)
     @Test fun quetzalGuideBoss() = retailGuide("quetzal", NATIVE_QUETZAL, QUETZAL_ROM, "NEXT BOSS", kind = GameKind.QUETZAL)
     @Test fun quetzalGuideHere() = retailGuide("quetzal", NATIVE_QUETZAL, QUETZAL_ROM, "HERE", kind = GameKind.QUETZAL)
@@ -1318,11 +1711,31 @@ open class CompanionScreenshotTest {
     @Test fun quetzalJohtoMap() = retail("quetzal_johto", NATIVE_QUETZAL, QUETZAL_ROM, GameKind.QUETZAL, "MAP", art = true)
     private val redRom = "Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb"
     @Test fun redParty() = yellow("red", "PARTY", cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED)
+    @Test fun redPokemonPictures() = yellow("red", "PARTY", cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED, pokemonPictures = true)
+    @Test fun bluePokemonPictures() = yellow("red", "PARTY", cfg = com.pokedaisy.app.companion.data.GEN1_BLUE,
+        romFile = "Pokemon - Blue Version (USA, Europe) (SGB Enhanced).gb", game = GameKind.BLUE, pokemonPictures = true)
     @Test fun redItems() = yellow("red", "ITEMS", cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED)
+    @Test fun redPc() = yellow("red", "ITEMS", cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED,
+        itemUse = object : com.pokedaisy.app.companion.ItemUse {
+            override val actionBadge = "NEW"
+            override fun canPc() = true
+            override fun canUse(itemId: Int) = false
+            override fun use(itemId: Int, done: (com.pokedaisy.app.companion.data.ItemUseOutcome) -> Unit) {}
+        })
     @Test fun redBattleMoves() =
         yellow("red_battle_move2", "BATTLE", controls = true, cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED)
     @Test fun redMap() = yellow("red", "MAP", cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED)
     @Test fun redSettings() = yellow("red", "SETTINGS", cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED)
+    @Test fun redEncountersOn() = redEncounters(100)
+    @Test fun redEncountersOff() = redEncounters(0)
+    private fun redEncounters(rate: Int) = yellow("red", "SETTINGS",
+        cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED,
+        settingsRow = "WILD ENCOUNTERS", settings = object : com.pokedaisy.app.companion.CompanionSettings by SampleCompanion.Settings() {
+            override val wildEncountersSupported = true
+            override val wildEncounters = rate
+            override val fieldOptionsBadge = com.pokedaisy.app.companion.NewFeatures.NEW_TAG
+            override val shownRows = setOf(SharedSetting.WILD_ENCOUNTERS)
+        })
     @Test fun redDexEntry() = yellow("red", "DEX", dexEntry = 151, cfg = com.pokedaisy.app.companion.data.GEN1_RED, romFile = redRom, game = GameKind.RED)
     // Pokémon Brown 6.1.2: its own save (the brown fixtures), its own Super Game Boy colours.
     private val brownRom = "Pokemon Brown (v6.1.2).gb"
@@ -1335,13 +1748,18 @@ open class CompanionScreenshotTest {
     @Test fun brownSettings() = brown("brown", "SETTINGS")
     @Test fun brownDex() = brown("brown", "DEX")
     @Test fun brownDexEntry() = brown("brown", "DEX", dexEntry = 252)
-    // PureRed / PureBlue v2.7.6: the retail Red save, converted by the game (the purered / pureblue fixtures).
+    // PureRed / PureBlue / PureGreen v2.7.6: the retail Red save, converted by the game (the purered / pureblue / puregreen fixtures).
     private val pureRedRom = "Pokemon PureRed (v2.7.6).gb"
     private val pureBlueRom = "Pokemon PureBlue (v2.7.6).gb"
-    private fun pure(fixture: String, tab: String, blue: Boolean = false, controls: Boolean = false, dexEntry: Int? = null) = yellow(
+    private fun pure(fixture: String, tab: String, blue: Boolean = false, controls: Boolean = false, dexEntry: Int? = null, green: Boolean = false) = yellow(
         fixture, tab, controls = controls, dexEntry = dexEntry,
-        cfg = if (blue) com.pokedaisy.app.companion.data.GEN1_PURE_BLUE else com.pokedaisy.app.companion.data.GEN1_PURE_RED,
-        romFile = if (blue) pureBlueRom else pureRedRom, game = if (blue) GameKind.PURE_BLUE else GameKind.PURE_RED,
+        cfg = when {
+            green -> com.pokedaisy.app.companion.data.GEN1_PURE_GREEN
+            blue -> com.pokedaisy.app.companion.data.GEN1_PURE_BLUE
+            else -> com.pokedaisy.app.companion.data.GEN1_PURE_RED
+        },
+        romFile = if (green) "Pokemon PureGreen (v2.7.6).gb" else if (blue) pureBlueRom else pureRedRom,
+        game = if (green) GameKind.PURE_GREEN else if (blue) GameKind.PURE_BLUE else GameKind.PURE_RED,
     )
     // Yellow Legacy v1.0.10 and Crystal Legacy v1.3.1: retail saves, rewritten by scripts/convert_save_legacy.py.
     private fun yellowLegacy(fixture: String, tab: String, controls: Boolean = false, dexEntry: Int? = null, guidePage: String? = null, onMap: Int? = null) = yellow(
@@ -1356,6 +1774,27 @@ open class CompanionScreenshotTest {
     @Test fun yellowLegacyBattleMoves() = yellowLegacy("yellow_legacy_battle", "BATTLE", controls = true)
     @Test fun yellowLegacyGuideRoute() = yellowLegacy("yellow_legacy", "GUIDE", guidePage = "HERE", onMap = 12)
     @Test fun yellowLegacyGuideNextBoss() = yellowLegacy("yellow_legacy", "GUIDE", guidePage = "NEXT BOSS")
+    @Test fun crystalBoxes() = crystal("crystal_boxes", "BOXES")
+    @Test fun crystalBoxesModern() = modern { crystal("crystal_boxes", "BOXES") }
+    /** The Pokédex number on the summary and beside the box, in German. */
+    @Test fun crystalBoxesGerman() = german { modern { crystal("crystal_boxes", "BOXES") } }
+    @Test fun crystalSummary() = crystal("crystal", "PARTY", summaryOf = 0)
+    @Test fun crystalSummaryGerman() = german { modern { crystal("crystal", "PARTY", summaryOf = 0) } }
+    private fun german(run: () -> Unit) {
+        com.pokedaisy.app.companion.i18n.L10n.apply("DE", null)
+        try { run() } finally { com.pokedaisy.app.companion.i18n.L10n.apply("EN", null) }
+    }
+    @Test fun crystalBoxesDark() {
+        DarkMode.override = true
+        try { crystal("crystal_boxes", "BOXES") } finally { DarkMode.override = null }
+    }
+    // Ambrosia v3.2.1: a new game played headless (its own 253 species, the followers' sprites as party icons).
+    @Test fun ambrosiaParty() = crystal("ambrosia", "PARTY", ambrosia = true)
+    @Test fun ambrosiaItems() = crystal("ambrosia", "ITEMS", ambrosia = true)
+    @Test fun ambrosiaMap() = crystal("ambrosia", "MAP", ambrosia = true)
+    @Test fun ambrosiaDexEntry() = crystal("ambrosia", "DEX", dexEntry = 10, ambrosia = true)
+    @Test fun ambrosiaBattle() = crystal("ambrosia_battle", "BATTLE", ambrosia = true)
+    @Test fun ambrosiaBattleMoves() = crystal("ambrosia_battle", "BATTLE", controls = true, ambrosia = true)
     @Test fun crystalLegacyParty() = crystal("crystal_legacy", "PARTY", legacy = true)
     @Test fun crystalLegacyItems() = crystal("crystal_legacy", "ITEMS", legacy = true)
     @Test fun crystalLegacyMap() = crystal("crystal_legacy", "MAP", legacy = true)
@@ -1374,7 +1813,19 @@ open class CompanionScreenshotTest {
     @Test fun pureBlueParty() = pure("pureblue", "PARTY", blue = true)
     @Test fun pureBlueMap() = pure("pureblue", "MAP", blue = true)
     @Test fun pureBlueDexEntry() = pure("pureblue", "DEX", blue = true, dexEntry = 100)
+    @Test fun pureGreenParty() = pure("puregreen", "PARTY", green = true)
+    @Test fun pureGreenMap() = pure("puregreen", "MAP", green = true)
+    @Test fun pureGreenBattle() = pure("puregreen_battle", "BATTLE", green = true)
     @Test fun yellowParty() = yellow("yellow", "PARTY")
+    @Test fun yellowPokemonPictures() = yellow("yellow", "PARTY", pokemonPictures = true)
+    @Test fun yellowBattlePictures() = yellow("yellow_battle", "BATTLE", pokemonPictures = true)
+    // POKéMON PICTURES on HOME (the pictures fill the slots in whole pixels) and in VIEW MODERN's team list.
+    @Test fun yellowHomePictures() {
+        val was = com.pokedaisy.app.companion.FlaggedFeatures.homeTab
+        com.pokedaisy.app.companion.FlaggedFeatures.homeTab = true   // HOME's chip (DEFAULT_COMPANION_TABS)
+        try { yellow("yellow", "HOME", pokemonPictures = true) } finally { com.pokedaisy.app.companion.FlaggedFeatures.homeTab = was }
+    }
+    @Test fun yellowPartyModernPictures() = modern { yellow("yellow", "PARTY", pokemonPictures = true) }
     // The GUIDE (a player's request): HERE in VERMILION CITY (its people and items), on ROUTE 1 and in VIRIDIAN FOREST
     // (the wild Pokémon, caught ones marked), NEXT BOSS, the generated WHERE IS; Red's HERE on ROUTE 1 too.
     @Test fun yellowGuide() = yellow("yellow", "GUIDE", guidePage = "HERE")
@@ -1399,6 +1850,7 @@ open class CompanionScreenshotTest {
     @Test fun yellowStates() = yellow("yellow", "STATES")
     @Test fun yellowTweaks() = yellow("yellow", "SETTINGS", page = "TWEAKS")
     @Test fun yellowDexEntry() = yellow("yellow", "DEX", dexEntry = 25)
+    @Test fun yellowDexEntryMoves() = yellow("yellow", "DEX", dexEntry = 1, dexSection = DexSection.MOVES)
 
     // The German, French, Italian and Spanish carts on the English save (yellow_de .. yellow_es).
     private val yellowDe = com.pokedaisy.app.companion.data.GEN1_YELLOW_DE
@@ -1425,9 +1877,15 @@ open class CompanionScreenshotTest {
     @Test fun goldTrainer() = crystal("gold_trainer", "BATTLE", gold = true)
     @Test fun goldMap() = crystal("gold", "MAP", gold = true)
     @Test fun goldDexEntry() = crystal("gold", "DEX", dexEntry = 155, gold = true)
+    @Test fun goldPokemonPictures() = crystal("gold", "PARTY", gold = true, pokemonPictures = true)
+    @Test fun goldPokemonPicturesShiny() = crystal("gold", "PARTY", gold = true, pokemonPictures = true, shinySlot = 0)
+    @Test fun goldPartyModernPicturesShiny() = modern { crystal("gold", "PARTY", gold = true, pokemonPictures = true, shinySlot = 0) }
+    @Test fun goldBattlePictures() = crystal("gold_battle", "BATTLE", gold = true, pokemonPictures = true)
+    @Test fun silverPokemonPictures() = crystal("gold", "PARTY", silver = true, pokemonPictures = true)
     @Test fun silverParty() = crystal("silver", "PARTY", silver = true)
     @Test fun silverDexEntry() = crystal("silver", "DEX", dexEntry = 155, silver = true)
     @Test fun crystalParty() = crystal("crystal", "PARTY")
+    @Test fun crystalCard() = crystal("crystal", "CARD")
     @Test fun crystalPokemonPictures() = crystal("crystal", "PARTY", pokemonPictures = true)
     @Test fun crystalPokemonPicturesDark() {
         DarkMode.override = true
@@ -1490,10 +1948,7 @@ open class CompanionScreenshotTest {
     @Test fun polishedGuideTips() =
         crystal("polished_crystal", "GUIDE", polished = true, guidePage = "TIPS", guideOpen = "TIPS/WILD POKéMON/Why did the POKéMON on this route change?/null" to 2)
     @Test fun prismDexEntryOwn() = crystal("prism", "DEX", dexEntry = 239, prism = true)  // PHANCERO, one of its own
-    @Test fun crystalStatusBar() {
-        CompanionStatusBar.shown = true
-        try { crystal("crystal", "PARTY", statusBar = true) } finally { CompanionStatusBar.shown = false }
-    }
+    @Test fun crystalStatusBar() = crystal("crystal", "PARTY", statusBar = true)
     @Test fun soulGoldV12Party() = retail("soulgold_v12_battle", NATIVE_SOULGOLD_V1_2, SG12_ROM, GameKind.SOULGOLD, "PARTY", art = true)
     @Test fun soulGoldV12Items() = retail("soulgold_v12", NATIVE_SOULGOLD_V1_2, SG12_ROM, GameKind.SOULGOLD, "ITEMS", art = true)
     @Test fun soulGoldV12Battle() = retail("soulgold_v12_battle", NATIVE_SOULGOLD_V1_2, SG12_ROM, GameKind.SOULGOLD, "BATTLE", art = true)
@@ -1522,6 +1977,12 @@ open class CompanionScreenshotTest {
         guidePage: String? = null,
         /** The save as if it stood on this map (wCurMap): the fixtures are all in a Pokémon Center. */
         onMap: Int? = null,
+        /** The DEX entry on this section (MOVES: the cart's learnsets, GbLearnsets). */
+        dexSection: DexSection = DexSection.INFO,
+        itemUse: com.pokedaisy.app.companion.ItemUse? = null,
+        settings: com.pokedaisy.app.companion.CompanionSettings = SampleCompanion.Settings(),
+        settingsRow: String? = null,
+        pokemonPictures: Boolean = false,
     ) {
         activeGame = game
         romLanguage = cfg.language   // another test's ROM may have left Japanese names on
@@ -1543,6 +2004,7 @@ open class CompanionScreenshotTest {
         }
         val dex = v.pokedex
         if (dex != null) (1..12).forEach { PokedexSource.entry(dex.tables, it); PokedexSource.frontSprite(dex.tables, it) }
+        if (pokemonPictures) (v.party + v.battlePlayer + v.battleOpponent).forEach { m -> dex?.tables?.let { PokedexSource.frontSprite(it, m.species) } }
         if (guidePage != null) {
             val world = gameGuide(guideId(game, null))!!.world!!
             val here = world.encounters(v.mapGroup, v.mapNum, v.progress)
@@ -1565,6 +2027,11 @@ open class CompanionScreenshotTest {
         }
         if (dexEntry != null && dex != null) {
             PokedexSource.entry(dex.tables, dexEntry); PokedexSource.frontSprite(dex.tables, dexEntry)
+            // MOVES is read in the background in the app: here before the frame.
+            if (dexSection == DexSection.MOVES) {
+                com.pokedaisy.app.companion.data.DexDetails.levelUp(dex.tables, v.guideTables, dexEntry)
+                com.pokedaisy.app.companion.data.DexDetails.teachable(dex.tables, v.guideTables, dexEntry)
+            }
             snapshot {
                 AppTheme {
                     androidx.compose.runtime.CompositionLocalProvider(
@@ -1574,6 +2041,7 @@ open class CompanionScreenshotTest {
                     ) {
                         val ui = DexUiState(androidx.compose.foundation.lazy.rememberLazyListState())
                         ui.open = dexEntry
+                        ui.section = dexSection
                         PokedexEntryScreen(dex, ui, dexEntry)
                     }
                 }
@@ -1582,8 +2050,10 @@ open class CompanionScreenshotTest {
         }
         snapshot {
             CompanionScreen(
-                v, SampleCompanion.Slots, SampleCompanion.Settings(), initialTab = tab, battleInput = input, initialSettingsPage = page,
+                v, SampleCompanion.Slots, if (pokemonPictures) SampleCompanion.Settings(pokemonPics = true) else settings, initialTab = tab, battleInput = input, initialSettingsPage = page,
                 initialMonIndex = monIndex,
+                itemUse = itemUse,
+                initialSettingsRow = settingsRow,
                 statusBar = if (!statusBar) null else ({ GameStatusBar("Pokémon Yellow", v.location.mapSecName, 3175, "12:34") }),
             )
         }
@@ -1594,10 +2064,10 @@ open class CompanionScreenshotTest {
     private fun crystal(fixture: String, tab: String, controls: Boolean = false, dexEntry: Int? = null, statusBar: Boolean = false,
                         clear: Boolean = false, prism: Boolean = false, gold: Boolean = false, silver: Boolean = false,
                         polished: Boolean = false, describe: Boolean = false, guidePage: String? = null,
-                        guideOpen: Pair<String, Int>? = null, legacy: Boolean = false, pokemonPictures: Boolean = false, settingsRow: String? = null, shinySlot: Int? = null, shinyFoe: Boolean = false) {
-        val game = if (legacy) GameKind.CRYSTAL_LEGACY else if (polished) GameKind.POLISHED_CRYSTAL else if (prism) GameKind.PRISM else if (clear) GameKind.CRYSTAL_CLEAR else if (gold) GameKind.GOLD
+                        guideOpen: Pair<String, Int>? = null, legacy: Boolean = false, pokemonPictures: Boolean = false, settingsRow: String? = null, shinySlot: Int? = null, shinyFoe: Boolean = false, summaryOf: Int? = null, ambrosia: Boolean = false) {
+        val game = if (ambrosia) GameKind.AMBROSIA else if (legacy) GameKind.CRYSTAL_LEGACY else if (polished) GameKind.POLISHED_CRYSTAL else if (prism) GameKind.PRISM else if (clear) GameKind.CRYSTAL_CLEAR else if (gold) GameKind.GOLD
             else if (silver) GameKind.SILVER else GameKind.CRYSTAL
-        var cfg = if (legacy) com.pokedaisy.app.companion.data.GEN2_CRYSTAL_LEGACY else if (polished) com.pokedaisy.app.companion.data.GEN2_POLISHED_CRYSTAL
+        var cfg = if (ambrosia) com.pokedaisy.app.companion.data.GEN2_AMBROSIA else if (legacy) com.pokedaisy.app.companion.data.GEN2_CRYSTAL_LEGACY else if (polished) com.pokedaisy.app.companion.data.GEN2_POLISHED_CRYSTAL
             else if (prism) com.pokedaisy.app.companion.data.GEN2_PRISM
             else if (clear) com.pokedaisy.app.companion.data.GEN2_CRYSTAL_CLEAR_V2_6_0
             else if (gold) com.pokedaisy.app.companion.data.GEN2_GOLD else if (silver) com.pokedaisy.app.companion.data.GEN2_SILVER
@@ -1607,7 +2077,8 @@ open class CompanionScreenshotTest {
         romLanguage = 'E'
         romGameCode = ""
         val rom = java.io.File(java.io.File(RETAIL_ROM_DIR).parentFile,
-            if (legacy) "gbc/Pokemon Crystal Legacy (v1.3.1).gbc"
+            if (ambrosia) "gbc/Pokemon Ambrosia (v3.2.1).gbc"
+            else if (legacy) "gbc/Pokemon Crystal Legacy (v1.3.1).gbc"
             else if (polished) "gbc/Pokemon Polished Crystal (v3.2.3).gbc"
             else if (prism) "gbc/Pokemon Prism (v0.95 build 254 Hotfix 5).gbc"
             else if (gold) "gbc/Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc"
@@ -1625,7 +2096,8 @@ open class CompanionScreenshotTest {
         val v = buildSnapshotView(t).copy(game = game).let { s ->
             if (shinySlot == null) s else s.copy(party = s.party.mapIndexed { i, m -> if (i == shinySlot) m.copy(shiny = true) else m })
         }.let { s -> if (!shinyFoe) s else s.copy(battleOpponent = s.battleOpponent.map { it.copy(shiny = true) }) }
-        (v.party + v.battlePlayer + v.battleOpponent).forEach { m -> m.iconAsset?.let { GameArt.get(it) } }
+        (v.party + v.battlePlayer + v.battleOpponent + v.pcBoxes?.boxes.orEmpty().flatMap { it.mons }.filterNotNull())
+            .forEach { m -> m.iconAsset?.let { GameArt.get(it) } }
         if (pokemonPictures) v.party.forEach { m -> v.pokedex?.tables?.let { PokedexSource.frontSprite(it, m.species); PokedexSource.shinyFrontSprite(it, m.species) } }
         val input = if (!controls) null else object : com.pokedaisy.app.companion.BattleInput {
             override val busy = false
@@ -1693,7 +2165,9 @@ open class CompanionScreenshotTest {
         }
         snapshot {
             CompanionScreen(
-                v, SampleCompanion.Slots, SampleCompanion.Settings(pokemonPics = pokemonPictures, rowsShown = settingsRow?.let { setOf("BATTLE INFO", it, "ONE-TAP MOVES", "LANGUAGE", "HELP") }), initialTab = tab, battleInput = input, initialSettingsRow = settingsRow,
+                v, SampleCompanion.Slots, SampleCompanion.Settings(pokemonPics = pokemonPictures, rowsShown = settingsRow?.let {
+                    setOf(SharedSetting.BATTLE_INFO, SharedSetting.POKEMON_PICTURES, SharedSetting.ONE_TAP_MOVES, SharedSetting.LANGUAGE, SharedSetting.HELP)
+                }), initialTab = tab, battleInput = input, initialSettingsRow = settingsRow, initialMonIndex = summaryOf,
                 statusBar = if (!statusBar) null else ({ GameStatusBar(if (clear) "Pokémon Crystal Clear" else "Pokémon Crystal", v.location.mapSecName, t.money, "12:34") }),
             )
         }
@@ -1725,6 +2199,7 @@ open class CompanionScreenshotTest {
         com.pokedaisy.app.companion.data.emeraldHack = com.pokedaisy.app.companion.data.emeraldHackFor(cfg)
         com.pokedaisy.app.companion.data.mariomonV13 = cfg === NATIVE_MARIOMON_V1_3
         com.pokedaisy.app.companion.data.quetzalV084 = cfg.quetzalV084
+        com.pokedaisy.app.companion.data.rogueVanilla = cfg === com.pokedaisy.app.companion.data.NATIVE_EMERALD_ROGUE_VANILLA
         romLanguage = cfg.language
         romGameCode = cfg.gameCode
         com.pokedaisy.app.companion.data.quetzalNames =
@@ -1733,6 +2208,9 @@ open class CompanionScreenshotTest {
         // Item descriptions are read from the ROM as the snapshot is built (RomItemText).
         PokedexSource.reader = rom
         RomItemText.use(cfg.itemDescs)
+        // An expansion game's move categories (the Poller reads them once the game's known).
+        com.pokedaisy.app.companion.data.MoveSplit.use(com.pokedaisy.app.companion.data.MoveSplit.read(
+            rom, cfg.movesInfoBase, cfg.movesInfoStride, com.pokedaisy.app.companion.data.activeMoveData))
         val t = readNativeTelemetry(rom.withRam(FixtureMemoryReader.load(fixture)), cfg)
         val v = buildSnapshotView(t).copy(game = kind)
         DecompIconSource.reader = rom
@@ -1792,7 +2270,7 @@ open class CompanionScreenshotTest {
                 }
             }
             else if (summary == "withdraw") AppTheme {
-                MonDetailScreen(boxSummaryList(v.pcBoxes!!.boxes[v.pcBoxes!!.currentBox]), 0, {}, {}, onWithdraw = {})
+                MonDetailScreen(boxSummaryList(v.pcBoxes!!.boxes[v.pcBoxes!!.currentBox]), 0, {}, {}, onWithdraw = {}, dexTables = dex?.tables)
             }
             else if (summary != null) androidx.compose.foundation.layout.Box {
                 // The party summary as the tab opens it, its PC moves on.
@@ -1888,6 +2366,7 @@ open class CompanionScreenshotTest {
         com.pokedaisy.app.companion.data.emeraldHack = com.pokedaisy.app.companion.data.emeraldHackFor(cfg)
         com.pokedaisy.app.companion.data.mariomonV13 = cfg === NATIVE_MARIOMON_V1_3
         com.pokedaisy.app.companion.data.quetzalV084 = cfg.quetzalV084
+        com.pokedaisy.app.companion.data.rogueVanilla = cfg === com.pokedaisy.app.companion.data.NATIVE_EMERALD_ROGUE_VANILLA
         romLanguage = cfg.language
         romGameCode = cfg.gameCode
         val t = cfg.pokedex!!
@@ -2173,6 +2652,20 @@ open class CompanionScreenshotTest {
         }
     }
 
+    /** A TM on SQUIRTLE, its four moves full: the move to forget is asked once more. */
+    @Test fun itemsTmForgetConfirm() = snapshot {
+        pickParty.forEach { DecompIconSource.get(it.species) }
+        val pick = ItemPick(
+            ItemView(289, "TM01", 1, spriteAsset("items", 289), POCKET_TM_HM), give = false,
+            pickTargets(SlotVerdict.NO_EFFECT, SlotVerdict.NO_EFFECT, SlotVerdict.EGG, SlotVerdict.NO_EFFECT, SlotVerdict.OK, SlotVerdict.NO_EFFECT),
+            move = 264,   // FireRed's TM01: the question names the move it learns, not the TM
+        )
+        AppTheme {
+            GameBackdrop(GameKind.FIRERED)
+            ItemPartyPicker(pick, pickParty, rememberGbaTextMetrics(), itemName = "TM01", picksMove = true, onCancel = {}, onPick = { _, _ -> }, initialMoveSlot = 4, initialForget = 1)
+        }
+    }
+
     /** USE tapped mid-battle: the description bar says NOT NOW, as the Repel's does. */
     @Test fun itemsUseNotNow() = snapshot {
         val use = PartyItemUse(emptyList(), com.pokedaisy.app.companion.data.ItemUseResult.NOT_NOW)
@@ -2213,7 +2706,7 @@ open class CompanionScreenshotTest {
         val settings = object : com.pokedaisy.app.companion.CompanionSettings by SampleCompanion.Settings() {
             override val resumeGamesEditable = true
             override val resumeBadge = com.pokedaisy.app.companion.NewFeatures.NEW_TAG
-            override val shownRows = setOf("RESUME GAMES", "LANGUAGE", "HELP")
+            override val shownRows = setOf(SharedSetting.RESUME_GAMES, SharedSetting.LANGUAGE, SharedSetting.HELP)
         }
         CompanionScreen(SampleCompanion.snapshot, SampleCompanion.Slots, settings,
             initialTab = "SETTINGS", initialSettingsRow = "RESUME GAMES")
@@ -2240,6 +2733,34 @@ open class CompanionScreenshotTest {
             OptionSelector("FF SPEED", listOf("INFINITE", "2×", "3×", "4×", "6×"), "4×", { it }, m, onPick = {}, onDismiss = {})
         }
     }
+
+    /** FAST FORWARD TOGETHER on the companion (two screens), over the PARTY tab like PLAY TOGETHER ONLY's proposal. */
+    private fun coopSpeedShot(ui: com.pokedaisy.app.companion.coop.speed.CoopSpeedUi) = snapshot {
+        val partner = com.pokedaisy.app.companion.coop.CoopPartner(
+            com.pokedaisy.app.companion.coop.CoopPeerId("ab".repeat(32)), "MAYA", 40404, false,
+            com.pokedaisy.app.companion.coop.CoopSaveId(40404, 1, ByteArray(8) { 1 }),
+        )
+        val settings = object : CompanionSettings by SampleCompanion.Settings() {
+            override val coopProposalHere = true
+            override val coopState = com.pokedaisy.app.companion.coop.CoopState.Connected(partner, direct = true)
+            override val coopSpeed = ui
+            override val coopSpeedActions = object : com.pokedaisy.app.companion.coop.speed.CoopSpeedActions {
+                override fun openPicker() {}; override fun closePicker() {}; override fun request(speed: Int) {}
+                override fun accept() {}; override fun decline() {}; override fun clearNotice() {}
+            }
+        }
+        CompanionScreen(SampleCompanion.snapshot, SampleCompanion.Slots, settings, initialTab = "PARTY")
+    }
+
+    @Test fun coopSpeedPicker() = coopSpeedShot(com.pokedaisy.app.companion.coop.speed.CoopSpeedUi(shared = 200, picking = true))
+
+    @Test fun coopSpeedAsk() = coopSpeedShot(com.pokedaisy.app.companion.coop.speed.CoopSpeedUi(asked = 300))
+
+    @Test fun coopSpeedWaiting() = coopSpeedShot(com.pokedaisy.app.companion.coop.speed.CoopSpeedUi(waitingFor = 400))
+
+    @Test fun coopSpeedNotice() = coopSpeedShot(
+        com.pokedaisy.app.companion.coop.speed.CoopSpeedUi(notice = com.pokedaisy.app.companion.coop.speed.SpeedNotice.DECLINED),
+    )
 
     @Test
     fun optionConfirm() = snapshot {
@@ -2297,6 +2818,8 @@ private const val LETS_GO_ROM = "Pokemon Let's Go Pikachu.gba"
 private const val ER_ROM = "Pokemon Elite Redux (2.65.4.1b).gba"
 private const val TR_ROM = "Pokemon Team Rocket Dragonsden Version.gba"
 private const val DSM_ROM = "Pokemon Dreamstone Mysteries.gba"
+private const val RGV_ROM = "Pokemon Emerald Rogue (v2.2.1-Vanilla).gba"
+private val RGV get() = com.pokedaisy.app.companion.data.NATIVE_EMERALD_ROGUE_VANILLA
 private val NATIVE_DSM get() = com.pokedaisy.app.companion.data.NATIVE_DREAMSTONE
 private const val MMY_ROM = "Pokemon Monomyth (v1.0).gba"
 private val NATIVE_MMY get() = com.pokedaisy.app.companion.data.NATIVE_MONOMYTH
@@ -2434,7 +2957,7 @@ object SampleCompanion {
         private var tabs: List<String> = com.pokedaisy.app.companion.DEFAULT_COMPANION_TABS,
         private var cheatList: List<com.pokedaisy.app.cheats.Cheat> = emptyList(),
         private var pokemonPics: Boolean = false,
-        private val rowsShown: Set<String>? = null,
+        private val rowsShown: Set<SharedSetting>? = null,
     ) : CompanionSettings {
         override val shownRows get() = rowsShown
         override val pokemonPictures get() = pokemonPics
@@ -2494,3 +3017,10 @@ object SampleCompanion {
 }
 private const val FR_ROM = "Pokemon - FireRed Version (USA, Europe) (Rev 1).gba"
 private const val EM_ROM = "Pokemon - Emerald Version (USA, Europe).gba"
+
+/** [block] with the HOME tab there (the tests' build leaves it out, and the companion opens on PARTY then). */
+internal fun withHomeTab(block: () -> Unit) {
+    val was = com.pokedaisy.app.companion.FlaggedFeatures.homeTab
+    com.pokedaisy.app.companion.FlaggedFeatures.homeTab = true
+    try { block() } finally { com.pokedaisy.app.companion.FlaggedFeatures.homeTab = was }
+}

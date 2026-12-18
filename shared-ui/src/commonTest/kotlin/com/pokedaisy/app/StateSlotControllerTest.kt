@@ -1,5 +1,6 @@
 package com.pokedaisy.app
 
+import com.pokedaisy.app.Hotkeys.Action
 import com.pokedaisy.app.companion.StateSlotController
 import com.pokedaisy.app.companion.data.*
 import kotlin.random.Random
@@ -39,6 +40,22 @@ class StateSlotControllerTest {
         assertEquals(5, game)
         rejectBackup = false; rejectWrite = true; slots.requestLoad(0)
         assertEquals(5, game); assertEquals(2, errors)
+    }
+
+    @Test fun blockedLoadsPreserveTheUndoSnapshotAndSkipTheCore() {
+        files.stateFile(0).writeText("saved slot")
+        files.undoLoadFile.writeText("existing undo")
+        var coreCalls = 0
+        var backupCalls = 0
+        val controller = StateSlotController(files, onCore = { action -> coreCalls++; action() },
+            write = { it.writeText("new undo"); true }, read = { true }, beforeLoad = { backupCalls++ },
+            allowed = { it != Action.LOAD_STATE && it != Action.UNDO_LOAD })
+
+        controller.requestLoad(0)
+        controller.requestUndoLoad()
+        assertEquals(0, coreCalls)
+        assertEquals(0, backupCalls)
+        assertEquals("existing undo", files.undoLoadFile.readText())
     }
 
     @Test fun deletesAndInvalidSlotRequestsDoNotReachOtherFiles() {
@@ -92,5 +109,22 @@ class StateSlotControllerTest {
             completed = { _, _, _ -> error("retired result") })
         controller.requestLoad(0)
         assertTrue(files.exists(0))
+    }
+
+    @Test fun aTurnStateKeepsItsAchievementProgressBesideItAndLeavesNoTemporaryFiles() {
+        val dir = root / "turns"
+        val raFiles = StateFiles(dir, extraSidecars = listOf(StateFiles.ACHIEVEMENT_PROGRESS_SUFFIX))
+        var progress = "turn one"
+        val controller = StateSlotController(raFiles, onCore = { it() },
+            write = { p -> p.writeText("state"); StateFiles.writeAchievementProgress(p) { progress.encodeToByteArray() }; true },
+            read = { true }, beforeLoad = {})
+        assertTrue(controller.captureTurn(0))
+        val turn = raFiles.turnFile(0)
+        assertEquals("turn one", StateFiles.readAchievementProgress(turn)?.decodeToString())
+        // The ring slot written again: its progress is the new turn's, never the older one's.
+        progress = "turn two"
+        assertTrue(controller.captureTurn(0))
+        assertEquals("turn two", StateFiles.readAchievementProgress(turn)?.decodeToString())
+        assertTrue(FileSystem.SYSTEM.list(dir).none { it.name.contains(".tmp") })
     }
 }

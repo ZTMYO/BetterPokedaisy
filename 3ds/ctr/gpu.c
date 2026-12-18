@@ -38,7 +38,8 @@ static C3D_RenderTarget* upTarget;
 static C3D_Tex bottomTex, topTex, overlayTex, perfTex;
 
 // A New 3DS draws on its fourth core, an Old 3DS on the system's (core 1, lent at 80%: host_core1_take), so writing the
-// textures and waiting for the refresh come off the game's time.
+// textures and waiting for the refresh come off the game's time. With core 1 lent to the renderer (gpu_core1_lend) the
+// thread is on the game's own core.
 // gpu_draw hands a job over: what the frame needs is copied into the stage (the game runs on and rewrites its buffers),
 // and the thread takes it at the next refresh. One job at a time: a game that's ahead waits for the stage, which is
 // what paces it. Without that core gpu_draw runs the job itself.
@@ -69,6 +70,11 @@ static Thread wideThread;
 static LightEvent wideStart, wideDone;
 static void (*wideWork)(void);
 static volatile bool wideStop;
+// The kernel's own cache clean, as the audio path does: GSPGPU_FlushDataCache is an IPC to the GSP service.
+static void gpu_flush(const void* data, u32 size) {
+    svcStoreProcessDataCache(CUR_PROCESS_HANDLE, (u32) data, size);
+}
+
 static LightEvent jobReady, stageFree;
 static volatile unsigned jobsHanded, jobsDone;
 static volatile bool drawStop;
@@ -108,11 +114,12 @@ static bool tex_init(C3D_Tex* tex, int w, int h, GPU_TEXTURE_FILTER_PARAM filter
     C3D_TexSetFilter(tex, filter, filter);
     C3D_TexSetWrap(tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     memset(tex->data, 0, tex->size);
-    GSPGPU_FlushDataCache(tex->data, tex->size);
+    gpu_flush(tex->data, tex->size);
     return true;
 }
 
 static void draw_thread_start(bool appCore);
+static void blur_free(void);
 
 bool gpu_init(void) {
     gfxInitDefault();
@@ -133,7 +140,7 @@ bool gpu_init(void) {
     C3D_TexSetFilter(&overlayTex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&overlayTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     memset(overlayTex.data, 0, overlayTex.size);
-    GSPGPU_FlushDataCache(overlayTex.data, overlayTex.size);
+    gpu_flush(overlayTex.data, overlayTex.size);
     for (int i = 0; i < 2; i++)
         if (!(tex_init(&gameTex[i], 256, 256, GPU_NEAREST) && tex_init(&wideTex[i], 512, 256, GPU_NEAREST))) return false;
     if (!C3D_TexInitVRAM(&upTex, 1024, 512, GPU_RGB565)) return false;
@@ -164,6 +171,7 @@ void gpu_exit(void) {
         C3D_TexDelete(&gameTex[i]);
         C3D_TexDelete(&wideTex[i]);
     }
+    blur_free();
     if (upTarget) C3D_RenderTargetDelete(upTarget);
     C3D_TexDelete(&upTex);
     C3D_TexDelete(&bottomTex);
@@ -188,6 +196,36 @@ void gpu_set_bars(uint32_t rgb) {
     barColor = C2D_Color32((u8) (rgb >> 16), (u8) (rgb >> 8), (u8) rgb, 0xFF);
 }
 
+static enum gpu_bars barFill;
+// GPU_BARS_BLUR: the picture halved three times over, each texel the mean of four, then stretched over the screen.
+#define BLURS 3
+static C3D_Tex blurTex[BLURS];
+static C3D_RenderTarget* blurTarget[BLURS];
+static int blurs = -1; // how many there are (BLURS, or 0 with no memory for them); -1 not made yet
+
+void gpu_set_bars_fill(enum gpu_bars fill) {
+    barFill = fill;
+}
+
+static void blur_make(void) {
+    blurs = 0;
+    for (int i = 0; i < BLURS; i++) {
+        if (!C3D_TexInitVRAM(&blurTex[i], (u16) (256 >> i), (u16) (128 >> i), GPU_RGB565)) return;
+        C3D_TexSetFilter(&blurTex[i], GPU_LINEAR, GPU_LINEAR);
+        C3D_TexSetWrap(&blurTex[i], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        blurTarget[i] = C3D_RenderTargetCreateFromTex(&blurTex[i], GPU_TEXFACE_2D, 0, -1);
+        if (!blurTarget[i]) return;
+    }
+    blurs = BLURS;
+}
+
+static void blur_free(void) {
+    for (int i = 0; i < BLURS; i++) {
+        if (blurTarget[i]) C3D_RenderTargetDelete(blurTarget[i]);
+        if (blurTex[i].data) C3D_TexDelete(&blurTex[i]);
+    }
+}
+
 void gpu_double_game(bool on) {
     gameDoubled = on && drawThread && gameBufs[1];
     shownBuf = gameBuf;
@@ -202,7 +240,7 @@ uint32_t* gpu_frame_done(void) {
 // A 0xRRGGBB canvas into an RGB565 texture.
 static void write_canvas(C3D_Tex* tex, const uint32_t* px, int w, int h) {
     pd_pixels_canvas(tex->data, tex->width, px, (unsigned) w, (unsigned) h);
-    GSPGPU_FlushDataCache(tex->data, tex->size);
+    gpu_flush(tex->data, tex->size);
 }
 
 // Canvases are written when they change; C3D_FrameBegin (SYNCDRAW) has waited
@@ -274,7 +312,7 @@ static void write_tiles(C3D_Tex* tex, const uint32_t* px, int w, int h, int stri
         }
     }
     u32 used = (u32) tileRows * tiles * 128;
-    GSPGPU_FlushDataCache(tex->data, used < tex->size ? used : tex->size);
+    gpu_flush(tex->data, used < tex->size ? used : tex->size);
 }
 
 static const uint32_t* widePx;
@@ -313,7 +351,7 @@ void gpu_set_perf(const uint32_t* px, int x, int y, int w) {
 
 static void write_perf(const uint32_t* px) {
     pd_pixels_overlay(perfTex.data, perfTex.width, px, 128, 16);
-    GSPGPU_FlushDataCache(perfTex.data, perfTex.size);
+    gpu_flush(perfTex.data, perfTex.size);
 }
 
 void gpu_show_overlay(bool shown, bool dim) {
@@ -324,7 +362,7 @@ void gpu_show_overlay(bool shown, bool dim) {
 // 0xAARRGGBB into the RGBA8 texture (the GPU reads its bytes A, B, G, R).
 static void write_overlay(const uint32_t* px) {
     pd_pixels_overlay(overlayTex.data, overlayTex.width, px, TOP_W, TOP_H);
-    GSPGPU_FlushDataCache(overlayTex.data, overlayTex.size);
+    gpu_flush(overlayTex.data, overlayTex.size);
 }
 
 static bool holdGame;
@@ -367,7 +405,7 @@ static void run_job(const struct draw_job* j, bool threaded) {
             pd_pixels_native(gameTex[texSide].data, gameTex[texSide].width, j->nativePx,
                              (unsigned) j->nativeStride, (unsigned) gameW, (unsigned) gameH);
             u32 used = (u32) ((gameH + 7) / 8) * (gameTex[texSide].width >> 3) * 128;
-            GSPGPU_FlushDataCache(gameTex[texSide].data, used);
+            gpu_flush(gameTex[texSide].data, used);
             nativeFrames++;
         } else {
             write_tiles(&gameTex[texSide], gamePx, gameW, gameH, GPU_GAME_STRIDE, &NO_HOLE, NULL);
@@ -394,8 +432,39 @@ static void run_job(const struct draw_job* j, bool threaded) {
         C2D_SceneBegin(upTarget);
         C2D_DrawImageAt(image(src, &sub, srcW, srcH), 0, 0, 0.5f, NULL, 2.0f, 2.0f);
     }
+    // The bars' picture: only where the game leaves any.
+    bool bars = game && !widePx && screenMode != PD_SCREEN_STRETCH;
+    if (bars && barFill == GPU_BARS_BLUR && blurs < 0) blur_make();
+    bool blur = bars && barFill == GPU_BARS_BLUR && blurs == BLURS;
+    if (blur) {
+        C3D_Tex* from = src;
+        int w = srcW, h = srcH;
+        for (int i = 0; i < BLURS; i++) {
+            C2D_SceneBegin(blurTarget[i]); // hands what was drawn so far to the GPU's commands, filters and all
+            // The first pass reads the game smoothed, only after its own draw above has gone out sharp. citro2d binds a
+            // texture again only when it changes, so it's bound here for the filter to count.
+            if (i == 0) {
+                C3D_TexSetFilter(src, GPU_LINEAR, GPU_LINEAR);
+                C3D_TexBind(0, src);
+            } else if (i == 1) {
+                C3D_TexSetFilter(src, GPU_NEAREST, GPU_NEAREST);
+            }
+            C2D_DrawImageAt(image(from, &sub, w, h), 0, 0, 0.5f, NULL, 0.5f, 0.5f);
+            from = &blurTex[i];
+            w /= 2;
+            h /= 2;
+        }
+    }
     C2D_TargetClear(topTarget, game && barColor ? barColor : black);
     C2D_SceneBegin(topTarget);
+    if (blur) {
+        int w = srcW >> BLURS, h = srcH >> BLURS;
+        float k = (float) TOP_W / w > (float) TOP_H / h ? (float) TOP_W / w : (float) TOP_H / h;
+        C2D_DrawImageAt(image(&blurTex[BLURS - 1], &upSub, w, h), (TOP_W - w * k) / 2, (TOP_H - h * k) / 2, 0.3f, NULL, k, k);
+        C2D_DrawRectSolid(0, 0, 0.35f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 0x60)); // the game stands out over it
+    } else if (bars && barFill == GPU_BARS_PICTURE) {
+        C2D_DrawImageAt(image(&topTex, &upSub, TOP_W, TOP_H), 0, 0, 0.3f, NULL, 1.0f, 1.0f);
+    }
     if (!game) {
         C2D_DrawImageAt(image(&topTex, &sub, TOP_W, TOP_H), 0, 0, 0.5f, NULL, 1.0f, 1.0f);
     } else if (!sharp) {
@@ -427,6 +496,8 @@ static void run_job(const struct draw_job* j, bool threaded) {
     C2D_TargetClear(bottomTarget, black);
     C2D_SceneBegin(bottomTarget);
     C2D_DrawImageAt(image(&bottomTex, &bottomSub, PD_UI_WIDTH, PD_UI_HEIGHT), 0, 0, 0.5f, NULL, 1.0f, 1.0f);
+    // Its 0 cleans the CPU's cache over the whole linear heap. GX_CMDLIST_FLUSH, which leaves that out, hung an Old 3DS's GPU
+    // on the first frame, and cleaning citro3d's and citro2d's own blocks alone saved nothing there (2026-12-15).
     C3D_FrameEnd(0);
     framesShown++;
     u64 tE = svcGetSystemTick();
@@ -443,10 +514,38 @@ unsigned gpu_frames_shown(void) {
 // The fourth core's work, in ticks (the dev build's stat).
 volatile u64 gpuWideTicks, gpuDrawTicks;
 
+#ifdef PD_DEV
+// The draw thread lent to the dev link's pager stress (rom_pager.c): an Old 3DS's CIA gets one thread on core 1.
+static void (*volatile borrowed)(void*);
+static void* borrowedArg;
+static LightEvent borrowedDone;
+
+bool gpu_borrow_draw_thread(void (*work)(void*), void* arg) {
+    if (!drawThread) return false;
+    LightEvent_Init(&borrowedDone, RESET_STICKY);
+    borrowedArg = arg;
+    borrowed = work;
+    LightEvent_Signal(&jobReady);
+    return true;
+}
+
+void gpu_borrow_wait(void) {
+    LightEvent_Wait(&borrowedDone);
+}
+#endif
+
 static void draw_main(void* arg) {
     (void) arg;
     for (;;) {
         LightEvent_Wait(&jobReady);
+#ifdef PD_DEV
+        if (borrowed) {
+            borrowed(borrowedArg);
+            borrowed = NULL;
+            LightEvent_Signal(&borrowedDone);
+            continue;
+        }
+#endif
         if (drawStop) return;
         // Its own copy: the stage goes free halfway through, and the next job can be written then.
         struct draw_job mine = job;

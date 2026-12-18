@@ -18,7 +18,7 @@ project(pkbananads C CXX ASM)
 get_filename_component(PD_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
 set(BANANADS_DIR "${PD_ROOT}/third_party/bananads/bananads")
 set(MELONDS_PIN "${PD_ROOT}/third_party/melonds-bananads")
-set(PD_NDS "${CMAKE_CURRENT_SOURCE_DIR}/../nds")
+set(PD_NDS "${PD_ROOT}/shared/src/commonMain/cpp/nds")
 
 if(NOT EXISTS "${BANANADS_DIR}/gpu2d/GPU_Banana.cpp")
     message(FATAL_ERROR "BananaDS missing at ${BANANADS_DIR} - run: git submodule update --init third_party/bananads")
@@ -34,8 +34,8 @@ list(SORT MELONDS_PATCHES)
 execute_process(COMMAND git -C "${MELONDS_PIN}" rev-parse HEAD OUTPUT_VARIABLE PIN_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE)
 execute_process(COMMAND git -C "${BANANADS_DIR}" rev-parse HEAD OUTPUT_VARIABLE BANANA_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE)
 # melonds-expand.patch: PokeDaisy's own melonDS changes EXPAND needs (third_party/patches/melonds-pokedaisy.patch's
-# GPU3D hooks, the line-192 hook, the software 3D renderer's column / row range), remade for this melonDS; no frame
-# skip and no OpenGL renderer (BananaDS draws with its own engines). After BananaDS's patches.
+# GPU3D hooks, the line-192 hook, the software 3D renderer's column / row range), remade for this melonDS; fast-forward's
+# frame skip for the 3D only and no OpenGL renderer (BananaDS draws with its own engines). After BananaDS's patches.
 set(PK_EXPAND_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/melonds-expand.patch")
 file(SHA1 "${PK_EXPAND_PATCH}" PK_EXPAND_SHA)
 # (a changed patch makes the build configure again, so the copy is remade)
@@ -116,6 +116,7 @@ add_library(pkbananads SHARED
     pk_nds_bnd.cpp
     bnd_platform.cpp
     "${PD_NDS}/pk_nds_field.cpp"
+    "${PD_NDS}/pk_nds_call.cpp"
     "${PD_NDS}/pk_nds_field_gpu.cpp"
     "${PD_NDS}/pk_nds_wide.cpp")
 # (its own objects default-visible: exports.map keeps pk_ndsb_* and hides the rest; the static libraries stay hidden)

@@ -106,7 +106,31 @@ void ui_art(struct pd_canvas* c, const struct pd_art* art, int x, int y, int sca
     }
 }
 
+// By the game's own type name, as AppColors.typeColors: an expansion hack's types start at NONE (0), so its ids are
+// one past vanilla's (Lazarus's ROCK showed BUG's green, FIRE WATER's blue). The ids alone (vanilla's order) when the
+// name isn't one of these.
+static bool same_name(const char* a, const char* b) {
+    for (; *a && *b; a++, b++) {
+        char x = *a >= 'a' && *a <= 'z' ? (char) (*a - 32) : *a, y = *b >= 'a' && *b <= 'z' ? (char) (*b - 32) : *b;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+
 uint32_t ui_type_color(int type) {
+    static const struct { const char* name; uint32_t color; } BY_NAME[] = {
+        {"Normal", 0xA8A878}, {"Fighting", 0xC03028}, {"Flying", 0xA890F0}, {"Poison", 0xA040A0}, {"Ground", 0xE0C068},
+        {"Rock", 0xB8A038}, {"Bug", 0xA8B820}, {"Ghost", 0x705898}, {"Steel", 0xB8B8D0}, {"???", 0x68A090},
+        {"Fire", 0xF08030}, {"Water", 0x6890F0}, {"Grass", 0x78C850}, {"Electric", 0xF8D030}, {"Psychic", 0xF85888},
+        {"Ice", 0x98D8D8}, {"Dragon", 0x7038F8}, {"Dark", 0x705848}, {"Fairy", 0xEE99AC},
+        {"Gas", 0x9C8CB4}, {"Sound", 0x58A8C0}, {"Tri", 0xC89878}, {"Prism", 0xE070D8}, {"Aether", 0x9DB7F5},
+        {"None", 0x68A090}, {"Crystal", 0x8CC8D8}, {"Floating", 0xB8A0D8}, {"Magma", 0xC8481C},
+        {"Wood", 0x8C7A3C}, {"Wind", 0x8CC8B0}, {"Abnormal", 0xB0689C}, {"Bird", 0xA890F0},
+    };
+    const char* name = pd_type_name(ui_game, type);
+    if (name && *name)
+        for (size_t i = 0; i < sizeof(BY_NAME) / sizeof(BY_NAME[0]); i++)
+            if (same_name(name, BY_NAME[i].name)) return BY_NAME[i].color;
     static const uint32_t COLORS[18] = {
         0xA8A878, 0xC03028, 0xA890F0, 0xA040A0, 0xE0C068, 0xB8A038, 0xA8B820, 0x705898, 0xB8B8D0,
         0x68A090, 0xF08030, 0x6890F0, 0x78C850, 0xF8D030, 0xF85888, 0x98D8D8, 0x7038F8, 0x705848,
@@ -114,14 +138,43 @@ uint32_t ui_type_color(int type) {
     return type >= 0 && type < 18 ? COLORS[type] : PD_MUTED;
 }
 
-int ui_type_badge(struct pd_canvas* c, int x, int y, int type) {
+int ui_game_tag(struct pd_canvas* c, int x, int y, const char* text, uint32_t fill, uint32_t ink, int minW) {
+    char up[40];
+    int n = 0;
+    for (; text[n] && n < (int) sizeof(up) - 1; n++) up[n] = text[n] >= 'a' && text[n] <= 'z' ? (char) (text[n] - 32) : text[n];
+    up[n] = 0;
+    // "1/2x" / "1/4x": lower-case x stays (the multiplier's own).
+    for (int i = 1; i < n; i++)
+        if (up[i] == 'X' && up[i - 1] >= '0' && up[i - 1] <= '9' && (i + 1 == n || up[i + 1] == ' ')) up[i] = 'x';
+    int tw = pd_text_width(up), w = tw + 8;
+    if (w < minW) w = minW;
+    if (!c) return w;
+    // The notched rectangle: two fills, so each corner pixel stays the background's.
+    pd_fill(c, x + 1, y, w - 2, UI_TAG_H, fill);
+    pd_fill(c, x, y + 1, w, UI_TAG_H - 2, fill);
+    // The capitals (the font's rows 4-12) from the tag's second row, their shadow a row under them: one clear row above,
+    // one below, as the game's tags sit.
+    pd_text(c, x + (w - tw) / 2, y - 3, up, ink, UI_TAG_SHADOW);
+    return w;
+}
+
+int ui_matchup_tag(struct pd_canvas* c, int x, int y, const struct pd_game* g, int type, int pct) {
+    char text[40];
+    const char* amount = pct == 0 ? "0x" : pct <= 25 ? "1/4x" : pct < 100 ? "1/2x" : pct >= 400 ? "4x" : pct >= 200 ? "2x" : "";
+    snprintf(text, sizeof(text), "%s%s%s", pd_type_name(g, type), *amount ? " " : "", amount);
+    return ui_game_tag(c, x, y, text, ui_type_color(type), 0xFFFFFF, 0);
+}
+
+int ui_type_badge(struct pd_canvas* c, int x, int y, int type) { return ui_type_badge_for(c, x, y, ui_game, type); }
+
+int ui_type_badge_for(struct pd_canvas* c, int x, int y, const struct pd_game* g, int type) {
     char text[12];
-    const char* name = pd_type_name(ui_game, type);
+    const char* name = pd_type_name(g, type);
     int n = 0;
     for (; name[n] && n < 11; n++) text[n] = name[n] >= 'a' && name[n] <= 'z' ? (char) (name[n] - 32) : name[n];
     text[n] = 0;
     // The game's own tag where its ROM has the sheet (English FireRed / Emerald engines), else the drawn badge.
-    const uint32_t* tags = pd_type_tags(ui_game);
+    const uint32_t* tags = g ? pd_type_tags(g) : NULL;
     int tx, ty;
     if (tags && pd_type_tag_at(text, &tx, &ty)) {
         if (c)
@@ -132,20 +185,24 @@ int ui_type_badge(struct pd_canvas* c, int x, int y, int type) {
                 }
         return 32;
     }
-    int w = pd_text_width(text) + 6;
-    if (!c) return w; // measuring
-    pd_round_rect(c, x, y, w, 12, 1, ui_type_color(type));
-    pd_text(c, x + 3, y - 2, text, 0xFFFFFF, PD_NO_SHADOW);
-    return w;
+    // Else the drawn tag, at least the game tag's 32 wide (TypeBadge's minWidth).
+    return ui_game_tag(c, x, y, text, ui_type_color(type), 0xFFFFFF, 32);
 }
 
 void ui_button(struct pd_ui* ui, struct pd_canvas* c, int x, int y, int w, int h, const char* label, int id) {
     bool pressed = ui->pressedId == id;
     label = pd_tr(label);
-    // OptionButton: the title window's frame round a two-tone face.
-    pd_layered_two_tone(c, x, y, w, h, 3, pd_cur->title, pd_cur->titleCount, pressed ? PD_LIST_FILL : PD_TITLE_FILL, 0);
     int tw = pd_text_width(label);
-    pd_text(c, x + (w - tw) / 2, pd_text_y(y, h), label, PD_TITLE_TEXT, PD_TITLE_SHADOW);
+    if (pd_style) { // the style's key (OptionButton over KeyColors): sits down on its edge while pressed
+        struct pd_key k = pd_style->button;
+        k.pressed = pressed;
+        pd_key(c, x, y, w, h, &k);
+        pd_text(c, x + (w - tw) / 2, pd_text_y(y, h - (pressed ? 1 : 2)), label, k.text, k.shadow);
+    } else {
+        // OptionButton: the title window's frame round a two-tone face.
+        pd_layered_two_tone(c, x, y, w, h, 3, pd_cur->title, pd_cur->titleCount, pressed ? PD_LIST_FILL : PD_TITLE_FILL, 0);
+        pd_text(c, x + (w - tw) / 2, pd_text_y(y, h), label, PD_TITLE_TEXT, PD_TITLE_SHADOW);
+    }
     ui_add_hit(ui, x, y, w, h, id);
 }
 
@@ -183,9 +240,7 @@ void ui_status_badge(struct pd_canvas* c, int x, int y, uint32_t status) {
     else if (!strcmp(label, "PAR")) fill = STATUS_FILL_PAR;
     else if (!strcmp(label, "BRN")) fill = STATUS_FILL_BRN;
     else if (!strcmp(label, "FRZ")) fill = STATUS_FILL_FRZ;
-    int w = pd_text_width(label) + 6;
-    pd_round_rect(c, x, y, w, 14, 2, fill);
-    pd_text(c, x + 3, y - 2, label, 0xFFFFFF, PD_NO_SHADOW);
+    ui_game_tag(c, x, y + 1, label, fill, 0xFFFFFF, 0); // StatusBadge: a GameTag in the status's colour
 }
 
 void ui_notice(struct pd_canvas* c, const char* title, const char* line1, const char* line2) {
@@ -224,15 +279,15 @@ void ui_row_split(struct pd_canvas* c, int x, int y, int w, const char* label, c
 #define BALL_SEEN 0xA8A8B0
 
 void ui_ball(struct pd_canvas* c, int x, int y, bool caught) {
-    pd_round_rect(c, x, y, 10, 10, 5, caught ? BALL_DARK : BALL_SEEN);
+    pd_soft_rect(c, x, y, 10, 10, 5, caught ? BALL_DARK : BALL_SEEN);
     if (caught) {
-        pd_round_rect(c, x + 1, y + 1, 8, 8, 4, 0xFFFFFF);
+        pd_soft_rect(c, x + 1, y + 1, 8, 8, 4, 0xFFFFFF);
         pd_fill(c, x + 2, y + 1, 6, 1, BALL_RED);
         pd_fill(c, x + 1, y + 2, 8, 3, BALL_RED);
         pd_fill(c, x + 1, y + 5, 8, 1, BALL_DARK);
         pd_fill(c, x + 4, y + 4, 2, 3, 0xFFFFFF);
     } else {
-        pd_round_rect(c, x + 2, y + 2, 6, 6, 3, 0xE0E0E8);
+        pd_soft_rect(c, x + 2, y + 2, 6, 6, 3, 0xE0E0E8);
     }
 }
 

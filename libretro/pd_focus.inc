@@ -23,7 +23,7 @@ static bool focusable(const struct pd_ui *u, int id) {
   if (bag_browsing(u)) return id >= HIT_BAG_ROW && id < HIT_BAG_ROW_END;
   return !(id >= HIT_TAB && id < HIT_TAB + PD_TAB_COUNT) && !(id >= HIT_BAG_TAB && id < HIT_BAG_LIST) && id != HIT_MORE && id != HIT_FF && id != HIT_SCRIM &&
          id != HIT_SHOULDER_L && id != HIT_SHOULDER_R && id != HIT_SCROLL_BAR &&
-         id != HIT_BAG_LIST && id != HIT_DEX_LIST && id != HIT_GUIDE_LIST && id != HIT_SETTINGS_LIST;
+         id != HIT_BAG_LIST && id != HIT_DEX_LIST && id != HIT_GUIDE_LIST && id != HIT_SETTINGS_LIST && id != HIT_HUNT_LIST && id != HIT_MISSION_LIST;
 }
 // A window over the screen (the guide's notice, a picker, PLACES) starts with its scrim: the cursor stays on what
 // comes after it - the screen under the window can't be reached (or pressed) while it's open.
@@ -50,7 +50,8 @@ static struct {
 } mapCursor;
 static void map_cursor_sync(const struct pd_ui *u, const struct pd_game *g,
                             const struct pd_snapshot *s) {
-  if (u->tab != PD_TAB_MAP) {
+  // Not on the MAP tab, nor over an AREA map: the tile cursor is the region map's.
+  if (u->tab != PD_TAB_MAP || pd_ui_map_area_shown()) {
     mapCursor.ready = false;
     return;
   }
@@ -271,14 +272,18 @@ static bool focus_step(struct pd_ui *u, int direction, bool scroll) {
                 : direction == RIGHT ? dx
                 : direction == UP    ? -dy
                                      : dy;
-    // Across: the gap between the two along the other axis, 0 where they overlap (a full-width row right
-    // under a button beats a chip far off to the side).
-    int across = direction == LEFT || direction == RIGHT
-                     ? (t->y + t->h <= h->y ? h->y - (t->y + t->h) : t->y >= h->y + h->h ? t->y - (h->y + h->h) : 0)
-                     : (t->x + t->w <= h->x ? h->x - (t->x + t->w) : t->x >= h->x + h->w ? t->x - (h->x + h->w) : 0);
+    // Across: how far the target's centre is off the cursor's line, 0 where it lines up (a full-width row right
+    // under a button beats a chip far off to the side). The rectangles' gap can't tell a grid's cells apart: the
+    // BOXES grid's cells touch, so the slot up-left of the cursor had the same gap and the same onward distance
+    // as the one beside it, and the earlier index won (LEFT went up-left, UP went up-left, RIGHT up-right).
+    int across = direction == LEFT || direction == RIGHT ? abs(dy) : abs(dx);
     // What lines up with the cursor on the other axis comes first (the next chip in a tab bar, not the slot
-    // just above it); an item off to the side is only reached where nothing lines up.
-    int cost = along + across * 4 + (across > 0 ? 100000 : 0);
+    // just above it); an item whose rectangle doesn't even overlap the cursor's on that axis is only reached
+    // where nothing overlaps (a row of the same grid, never a cell on the diagonal).
+    bool overlaps = direction == LEFT || direction == RIGHT
+                        ? t->y < h->y + h->h && t->y + t->h > h->y
+                        : t->x < h->x + h->w && t->x + t->w > h->x;
+    int cost = along + across * 4 + (overlaps ? 0 : 100000);
     if (along > 0 && cost < score) {
       best = i;
       score = cost;

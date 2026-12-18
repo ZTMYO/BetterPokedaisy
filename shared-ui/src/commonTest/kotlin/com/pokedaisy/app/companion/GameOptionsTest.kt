@@ -1,5 +1,6 @@
 package com.pokedaisy.app.companion
 
+import com.pokedaisy.app.Prefs
 import com.pokedaisy.app.companion.data.*
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -41,6 +42,51 @@ class GameOptionsTest {
             assertFalse(indoor); assertEquals(0, keep)
             options.wildEncounters = 17; options.fieldState(step, wildKnown = true)
             assertEquals(100, keep)
+        } finally { options.close() }
+    }
+
+    @Test fun aGameBoyBattleHoldsEveryExpShareChangeUntilItEnds() {
+        val core = Core()
+        val options = GameOptions(core, { true })
+        val modern = listOf(InstantText.Write(0x3E000L, byteArrayOf(0), byteArrayOf(0xC9.toByte())))
+        val exp = ExpShare.Found(0xD058L, full = listOf(InstantText.Write(0x3E100L, byteArrayOf(0), byteArrayOf(1))), width = 1, modern = modern)
+        try {
+            options.setExpShare(exp, ExpShare.Mode.MODERN)
+            assertTrue(options.tick()!!.full)
+            assertEquals(setOf(0x3E000L), core.active)
+            // MODERN's line may be waiting for A: turning it off mid-battle waits.
+            options.gbBattleSeen(true)
+            options.setExpShare(exp, ExpShare.Mode.OFF)
+            assertNull(options.tick()); assertTrue(options.dirty); assertEquals(setOf(0x3E000L), core.active)
+            // The same bytes again (a settings refresh) aren't a change; another option still goes in.
+            options.setExpShare(exp, ExpShare.Mode.MODERN); options.setInstantText(text, true)
+            assertNotNull(options.tick()); assertEquals(setOf(0x3E000L, text.writes.single().addr), core.active)
+            options.setExpShare(exp, ExpShare.Mode.OFF)
+            assertNull(options.tick())
+            options.gbBattleSeen(false)
+            assertFalse(options.tick()!!.full); assertEquals(setOf(text.writes.single().addr), core.active)
+        } finally { options.close() }
+    }
+
+    @Test fun settingsUpdatePreservesTheHostsIndoorsSupportAndEncounterRates() {
+        val prefs = Prefs(PrefsCompanionSettingsTest.Store()).apply {
+            autoRun = true
+            runIndoors = true
+            wildEncounters = 0
+        }
+        val settings = PrefsCompanionSettingsTest.Settings(prefs)
+
+        val options = GameOptions(Core(), { true })
+        try {
+            options.settingsChanged(settings, runIndoorsSupported = false)
+            assertTrue(options.autoRun)
+            options.fieldState({ indoors, wild ->
+                assertFalse(indoors)
+                assertEquals(0, wild)
+                GameField.AVATAR
+            }, wildKnown = true)
+            options.settingsChanged(settings)
+            assertTrue(options.runIndoors)
         } finally { options.close() }
     }
 
@@ -201,6 +247,127 @@ class GameOptionsTest {
         } finally { options.close() }
     }
 
+    @Test fun aDsGamesLevelCapGoesToItsNativeSideNotTheRom() = runBlocking {
+        val queue = Channel<Runnable>(Channel.UNLIMITED)
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) { check(queue.trySend(block).isSuccess) }
+        }
+        val core = Core()
+        val options = GameOptions(core, { true }, dispatcher,
+            capLookup = { LevelCap.Cap(24, "boss") }, bossesLookup = { true })
+        try {
+            assertEquals(null, LevelCap.dsFind("CPUE", 1, hack = true))
+            assertEquals(null, LevelCap.dsFind("CPUE", 0, hack = false))
+            val ds = LevelCap.dsFind("IPKE", 0, hack = false)!!
+            options.setLevelCapFound(ds)
+            assertSame(ds, options.discovery.cap)
+            options.setLevelCapEnabled(true)
+            options.observe(SnapshotView(connected = true))
+            withTimeout(10_000) { queue.receive() }.run()
+            assertTrue(options.levelCapSupported)
+            assertEquals(24, options.dsLevelCap)
+            // Nothing written into the ROM: the battle's code is patched natively.
+            options.tick(); assertTrue(core.active.isEmpty())
+            options.setLevelCapEnabled(false); assertEquals(0, options.dsLevelCap)
+            // A GBA game's cap never reaches the native DS call.
+            options.setLevelCapEnabled(true)
+            options.setLevelCap(LevelCap.Found(listOf(LevelCap.Site(0x08005000, ByteArray(4), true))), 24)
+            assertEquals(0, options.dsLevelCap)
+        } finally { options.close() }
+    }
+
+    @Test fun aDsCartsAlwaysCatchIsTheNativeSidesAndLeavesTheRomAlone() {
+        assertFalse(AlwaysCatch.dsFind("IREO", 0, hack = true))
+        assertFalse(AlwaysCatch.dsFind("CPUE", 0, hack = false))   // Platinum rev 0: not checked
+        assertFalse(AlwaysCatch.dsFind("IPKD", 0, hack = false))   // other languages: not yet
+        assertTrue(AlwaysCatch.dsFind("CPUE", 1, hack = false))
+        for (code in listOf("IPKE", "IPGE", "IRBO", "IRAO", "IREO", "IRDO")) assertTrue(AlwaysCatch.dsFind(code, 0, hack = false))
+        // Boundless Black 2: only the builds it was tried on.
+        assertTrue(AlwaysCatch.dsFind("IMWE", 0, hack = false, boundless = BoundlessBlack2.V1_0_9))
+        assertTrue(AlwaysCatch.dsFind("IMWE", 0, hack = false, boundless = BoundlessBlack2.DEFINITIVE))
+        assertTrue(AlwaysCatch.dsFind("IMWE", 0, hack = false, boundless = BoundlessBlack2.V1_1_0))
+        assertFalse(AlwaysCatch.dsFind("IMWE", 0, hack = false, boundless = BoundlessBlack2.V1_0_10))
+        assertFalse(AlwaysCatch.dsFind("IMWE", 0, hack = false))
+        val core = Core()
+        val options = GameOptions(core, { true })
+        try {
+            assertFalse(options.alwaysCatchSupported)
+            options.setDsCatchFound(true)
+            assertTrue(options.alwaysCatchSupported)
+            assertFalse(options.dsAlwaysCatch)
+            options.setAlwaysCatch(true)
+            assertTrue(options.dsAlwaysCatch); assertTrue(options.alwaysCatchActive)
+            // Nothing written into the ROM: the battle's code is patched natively.
+            options.tick(); assertTrue(core.active.isEmpty())
+            options.setAlwaysCatch(false); assertFalse(options.dsAlwaysCatch)
+        } finally { options.close() }
+    }
+
+    @Test fun aGen5CartsLowHpBeepOffIsTheNativeSidesAndLeavesTheRomAlone() {
+        assertFalse(QuietPatches.dsBeepFind("IREO", 0, hack = true))
+        assertFalse(QuietPatches.dsBeepFind("CPUE", 0, hack = false))   // Platinum rev 0: not tried
+        assertTrue(QuietPatches.dsBeepFind("CPUE", 1, hack = false))
+        for (code in listOf("IPKE", "IPGE", "IRBO", "IRAO", "IREO", "IRDO")) assertTrue(QuietPatches.dsBeepFind(code, 0, hack = false))
+        for (b in listOf(BoundlessBlack2.V1_0_9, BoundlessBlack2.DEFINITIVE, BoundlessBlack2.V1_1_0))
+            assertTrue(QuietPatches.dsBeepFind("IMWE", 0, hack = false, boundless = b))
+        assertFalse(QuietPatches.dsBeepFind("IMWE", 0, hack = false, boundless = BoundlessBlack2.V1_0_8))
+        val core = Core()
+        val options = GameOptions(core, { true })
+        try {
+            assertFalse(options.lowHpBeepSupported)
+            options.setDsQuietFound(true)
+            assertTrue(options.lowHpBeepSupported)
+            options.setQuietOptions(beep = true, poison = true); assertFalse(options.dsLowHpQuiet)
+            options.setQuietOptions(beep = false, poison = true); assertTrue(options.dsLowHpQuiet)
+            assertFalse(options.fieldPoisonSupported)   // Gen 5 has no field poison damage
+            // Nothing written into the ROM: the battle's code is patched natively.
+            options.tick(); assertTrue(core.active.isEmpty())
+            options.setQuietOptions(beep = true, poison = true); assertFalse(options.dsLowHpQuiet)
+        } finally { options.close() }
+    }
+
+    @Test fun aDsCartsEasyFishingIsTheNativeSidesAndLeavesTheRomAlone() {
+        assertFalse(EasyFishing.dsFind("IREO", 0, hack = true))
+        assertFalse(EasyFishing.dsFind("CPUE", 0, hack = false))   // Platinum rev 0: not checked
+        assertFalse(EasyFishing.dsFind("IPKD", 0, hack = false))   // other languages: not yet
+        assertFalse(EasyFishing.dsFind("IPKE", 0, hack = true))
+        assertTrue(EasyFishing.dsFind("CPUE", 1, hack = false))
+        for (code in listOf("IPKE", "IPGE", "IRBO", "IRAO", "IREO", "IRDO")) assertTrue(EasyFishing.dsFind(code, 0, hack = false))
+        val core = Core()
+        val options = GameOptions(core, { true })
+        try {
+            assertFalse(options.easyFishingSupported)
+            options.setDsFishFound(true)
+            assertTrue(options.easyFishingSupported)
+            options.setEasyFishing(false); assertFalse(options.dsEasyFishing)
+            options.setEasyFishing(true); assertTrue(options.dsEasyFishing)
+            // Nothing written into the ROM: the field's code is patched natively.
+            options.tick(); assertTrue(core.active.isEmpty())
+            options.setEasyFishing(false); assertFalse(options.dsEasyFishing)
+        } finally { options.close() }
+        assertFalse(options.dsEasyFishing)
+    }
+
+    @Test fun aGen4CartsFieldPoisonOffIsTheNativeSidesAndLeavesTheRomAlone() {
+        assertFalse(QuietPatches.dsPoisonFind("IPKE", 0, hack = true))
+        assertFalse(QuietPatches.dsPoisonFind("IREO", 0, hack = false))   // Gen 5: no field poison damage
+        assertFalse(QuietPatches.dsPoisonFind("CPUE", 0, hack = false))
+        for ((code, rev) in listOf("CPUE" to 1, "IPKE" to 0, "IPGE" to 0)) assertTrue(QuietPatches.dsPoisonFind(code, rev, hack = false))
+        val core = Core()
+        val options = GameOptions(core, { true })
+        try {
+            assertFalse(options.fieldPoisonSupported)
+            options.setDsPoisonFound(true)
+            assertTrue(options.fieldPoisonSupported)
+            options.setQuietOptions(beep = true, poison = true); assertFalse(options.dsFieldPoisonQuiet)
+            options.setQuietOptions(beep = true, poison = false); assertTrue(options.dsFieldPoisonQuiet)
+            assertFalse(options.dsLowHpQuiet)   // the beep's own switch
+            // Nothing written into the ROM: the field's code is patched natively.
+            options.tick(); assertTrue(core.active.isEmpty())
+            options.setQuietOptions(beep = true, poison = true); assertFalse(options.dsFieldPoisonQuiet)
+        } finally { options.close() }
+    }
+
     @Test fun retiredOptionsCannotClearTheCurrentGamesHmPolicy() {
         val old = GameOptions(Core(), { true }); old.close()
         val current = GameOptions(Core(), { true })
@@ -211,6 +378,46 @@ class GameOptionsTest {
             assertTrue(HmFree.active)
         } finally { current.close() }
         assertFalse(HmFree.active)
+    }
+
+    @Test fun aGameWithoutASwitchHasItsWildGatePatchedOnlyWhileOff() {
+        val core = Core()
+        val options = GameOptions(core, { true })
+        val old = activeNativeConfig
+        try {
+            assertFalse(options.wildGateFound)
+            // The gate comes from the running game's config, with a sample read through it.
+            activeNativeConfig = NATIVE_MONOMYTH_V1_1
+            options.observe(SnapshotView(connected = true))
+            assertTrue(options.wildGateFound)
+            assertFalse(options.tick()!!.wild); assertTrue(core.active.isEmpty())   // ON: the game's own code
+            assertFalse(options.dirty)
+            options.wildEncounters = 0
+            assertTrue(options.dirty)
+            assertTrue(options.tick()!!.wild); assertEquals(setOf(NATIVE_MONOMYTH_V1_1.wildGate), core.active)
+            assertNull(options.tick())
+            options.wildEncounters = 100
+            assertFalse(options.tick()!!.wild); assertTrue(core.active.isEmpty())
+            // Another game's sample with no gate: nothing left to patch.
+            activeNativeConfig = NATIVE_EMERALD
+            options.observe(SnapshotView(connected = true)); options.wildEncounters = 0
+            assertFalse(options.wildGateFound); assertFalse(options.dirty)
+        } finally { activeNativeConfig = old; options.close() }
+    }
+
+    @Test fun aWildGateTheRomRefusesGoesNotAvailableAndIsNotRetried() {
+        var tries = 0
+        val refusing = object : RomOptionPatcher {
+            override fun unpatch() {}
+            override fun patch(expectAt: Long, expect: ByteArray, at: Long, value: ByteArray): Boolean { tries++; return false }
+        }
+        val options = GameOptions(refusing, { true })
+        try {
+            options.useWildGate(0x080B41ECL); options.wildEncounters = 0
+            assertFalse(options.tick()!!.wild)
+            assertFalse(options.wildGateFound); assertFalse(options.dirty); assertNull(options.tick())
+            assertEquals(1, tries)
+        } finally { options.close() }
     }
 
 }

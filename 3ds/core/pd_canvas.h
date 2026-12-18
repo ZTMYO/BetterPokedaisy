@@ -25,6 +25,11 @@ struct pd_layer {
 };
 
 void pd_canvas_init(struct pd_canvas* c, int w, int h, uint32_t* px);
+// A host that shows the canvas at a whole scale (the desktop cores: Linux, Windows) sets this: the party backdrop's art
+// then goes at whole scales too, so its pixels stay even (a ratio fill,
+// 1.69 on a Steam Deck, made 2-pixel stripes 2 and 1 pixels by turn and the host's scale made it plain). Off (the 3DS):
+// filled by the ratio as before.
+extern bool pd_whole_scale_art;
 void pd_clip(struct pd_canvas* c, int x, int y, int w, int h);
 void pd_unclip(struct pd_canvas* c);
 // Limits all drawing to the rectangle until pd_canvas_unlimit (clips set meanwhile are cut to it).
@@ -34,10 +39,19 @@ void pd_canvas_unlimit(struct pd_canvas* c);
 void pd_fill(struct pd_canvas* c, int x, int y, int w, int h, uint32_t color);
 // A filled rectangle whose corners step like the app's PixelRoundedShape(r).
 void pd_round_rect(struct pd_canvas* c, int x, int y, int w, int h, int r, uint32_t color);
+// A pill's or a round button's shape, as the GBA games draw theirs (a type's tag): corners of a true pixel circle of
+// radius [r], the pixels its edge only half covers drawn half strong over what's under them, so the curve reads smooth.
+// The app's PixelShapes.kt (softCorners) has the same rule.
+void pd_soft_rect(struct pd_canvas* c, int x, int y, int w, int h, int r, uint32_t color);
 // Nested rounded rects, outermost first, then the fill - the OPTION screen's
 // window frames (the app's drawLayeredBox). Returns the frame's total width.
 int pd_layered_box(struct pd_canvas* c, int x, int y, int w, int h, int r,
                    const struct pd_layer* layers, int n, uint32_t fill);
+// A companion window's edge (the app's WindowFrame): [layers] as rings round the whole canvas, corners rounded by [r], the
+// pixels past them made see-through (alpha 0) and the rest opaque (alpha 0xFF), for a host that blends it over the game.
+// [w] x [h] pixels of [src] from (sx, sy) to (dx, dy) in [dst], as they are (no clip, no blend; the caller keeps them inside).
+void pd_canvas_copy(struct pd_canvas* dst, int dx, int dy, const struct pd_canvas* src, int sx, int sy, int w, int h);
+void pd_window_edge(struct pd_canvas* c, const struct pd_layer* layers, int n, int r);
 
 // HeartGold's button face (the app's drawTwoTone): [top] down to just under half way, two lines of [line] stepping between
 // the colours, then [low]; in pd_round_rect's shape.
@@ -80,6 +94,9 @@ void pd_text_right(struct pd_canvas* c, int right, int y, const char* utf8, uint
 // "..."). Returns the lines drawn; with c NULL it only counts them.
 int pd_text_wrap(struct pd_canvas* c, int x, int y, int max_w, int lineH, int maxLines, const char* utf8,
                  uint32_t color, uint32_t shadow);
+// pd_text_wrap with each line centred in max_w (a line cut with "..." fills it).
+int pd_text_wrap_centered(struct pd_canvas* c, int x, int y, int max_w, int lineH, int maxLines, const char* utf8,
+                          uint32_t color, uint32_t shadow);
 
 // Darkens everything drawn so far towards black: alpha 0-255 (the app's
 // black-out overlays are 0xE6).
@@ -89,6 +106,10 @@ void pd_dim(struct pd_canvas* c, int alpha);
 // (PD_LEFT / PD_RIGHT / PD_UP / PD_DOWN) - drawn cursors, since the font has none.
 enum pd_dir { PD_LEFT, PD_RIGHT, PD_UP, PD_DOWN };
 void pd_triangle(struct pd_canvas* c, int x, int y, int size, enum pd_dir dir, uint32_t color);
+// The list cursor in front of a row's text (FireRed's: the text's own colour and shadow), centred on the capitals of a line
+// drawn at pd_text_y([y], [h]). PD_CURSOR_W wide with the gap after it.
+#define PD_CURSOR_W 9
+void pd_cursor(struct pd_canvas* c, int x, int y, int h, uint32_t color, uint32_t shadow);
 // A 1-bit icon: rows[i] bit j (bit 0 = left) is pixel (j, i).
 void pd_bitmap(struct pd_canvas* c, int x, int y, const uint16_t* rows, int h, uint32_t color);
 

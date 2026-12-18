@@ -1,7 +1,7 @@
 // The homepage's DOWNLOAD cards: every platform PokeDaisy ships on, each with its files and its install guide.
 // A file is looked up by name in the newest release that has it (getReleases: published, not pre-releases), so a
 // platform's files show up by themselves once a release carries them (docs/RELEASING.md's list); until then the row
-// reads SOON. iOS is on the way: a card with no files.
+// reads SOON.
 import { msg } from '../i18n/index.js';
 
 /**
@@ -43,7 +43,38 @@ export const PLATFORMS = [
       { match: (n) => /^PokeDaisy-.+-windows-x86_64\.zip$/.test(n), icon: 'desktop', label: msg('Windows PCs') },
     ],
   },
-  { id: 'ios', name: 'IOS', icon: 'iphone', soon: true, files: [] },
+  {
+    // Our own desktop drawing: no Apple logo or Mac artwork.
+    id: 'macos', name: 'MAC', icon: 'desktop', guide: '/docs/macos-install/',
+    text: msg('macOS 12 or newer, on Apple silicon and Intel Macs.'),
+    files: [
+      { match: (n) => /^PokeDaisy-.+-macos\.zip$/.test(n), icon: 'desktop', label: msg('Macs (one app for Apple silicon and Intel)') },
+    ],
+  },
+  {
+    id: 'ios', name: 'iOS', icon: 'iphone', guide: '/docs/ios-install/',
+    text: msg('iPhone and iPad on iOS 16 or newer, installed with AltStore or SideStore.'),
+    files: [
+      { match: 'PokeDaisy.ipa', icon: 'iphone', label: msg('The app (IPA)') },
+    ],
+  },
+  {
+    // docs/plans/switch-port.md's legal rules: plain words for what it runs on, a drawing of our own (no console art),
+    // and nothing on how to set up a console for homebrew.
+    id: 'switch', name: 'NINTENDO SWITCH', icon: 'handheld', guide: '/docs/switch/', preview: true,
+    text: msg('A Nintendo Switch that already runs homebrew, opened from the Homebrew Menu. An early preview.'),
+    files: [
+      { match: 'pokedaisy.nro', icon: 'handheld', label: msg('The app (.nro)') },
+    ],
+  },
+  {
+    // The Switch card's rules: plain words, our own drawing, nothing on how to set up a console for homebrew.
+    id: 'vita', name: 'PS VITA', icon: 'handheld', guide: '/docs/vita/', preview: true,
+    text: msg('A PS Vita that already runs homebrew. An early preview.'),
+    files: [
+      { match: 'pokedaisy.vpk', icon: 'handheld', label: msg('The app (.vpk)') },
+    ],
+  },
 ];
 
 const matches = (file, name) => (typeof file.match === 'string' ? file.match === name : file.match(name));

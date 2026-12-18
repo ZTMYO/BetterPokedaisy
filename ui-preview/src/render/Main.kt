@@ -2,14 +2,21 @@
 
 package render
 
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.swipeUp
+import com.pokedaisy.app.companion.data.isN3ds
+import com.pokedaisy.app.companion.ui.RomPatchFlow
+import okio.Path.Companion.toPath
 import kotlinx.datetime.plus
 import kotlinx.datetime.todayIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.SkikoComposeUiTest
 import com.pokedaisy.app.companion.data.isGen5
 import com.pokedaisy.app.companion.data.save.BoxSlot
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -49,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import com.pokedaisy.app.GbaControls
 import com.pokedaisy.app.Hotkeys
 import com.pokedaisy.app.LibraryActivity
-import com.pokedaisy.app.SpritePackFlow
 import com.pokedaisy.app.Prefs
 import com.pokedaisy.app.SettingsActivity
 import com.pokedaisy.app.overlay.BuiltInFrames
@@ -66,6 +72,8 @@ import com.pokedaisy.app.companion.CompanionSettings
 import com.pokedaisy.app.companion.BattleInput
 import com.pokedaisy.app.companion.StateSlots
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT
+import com.pokedaisy.app.companion.data.BATTLE_POS_PLAYER_LEFT
+import com.pokedaisy.app.companion.data.BATTLE_POS_PLAYER_RIGHT
 import com.pokedaisy.app.companion.data.CardStyle
 import com.pokedaisy.app.companion.data.isGameBoyGame
 import com.pokedaisy.app.companion.data.TrainerCardArt
@@ -78,6 +86,7 @@ import com.pokedaisy.app.companion.data.MoveVsFoe
 import com.pokedaisy.app.companion.data.GENDER_SYMBOL_FEMALE
 import com.pokedaisy.app.companion.data.GENDER_SYMBOL_MALE
 import com.pokedaisy.app.companion.data.GameKind
+import com.pokedaisy.app.companion.data.isPmd
 import com.pokedaisy.app.companion.data.ItemView
 import com.pokedaisy.app.companion.data.MonView
 import com.pokedaisy.app.companion.data.MoveView
@@ -148,12 +157,36 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
                    coopPairList: List<com.pokedaisy.app.companion.coop.CoopPair> = emptyList(),
                    lock: com.pokedaisy.app.companion.coop.lock.CoopLockUi? = null,
                    style: com.pokedaisy.app.companion.BattleStyle = com.pokedaisy.app.companion.BattleStyle.GEN4,
-                   private val dsperate: Boolean = false) : CompanionSettings {
+                   private val dsperate: Boolean = false,
+                   /** A 3DS game on an Adreno device: 3DS RESOLUTION and 3DS CORE (AZAHAR RF picked, Azahar running). */
+                   private val n3ds: Boolean = false) : CompanionSettings {
     private var battleFocusOn = battleFocus
+    // LOOK > CUSTOMIZE over the game: its row shows (the shots of the wizard in a game draw it themselves).
+    override val customize: (() -> Unit)? get() = {}
+    // SEND A BUG REPORT's stand-in (src/shims/AndroidBugReportHost.kt): the companion's, no typing, pictures offered.
+    override val bugReports = com.pokedaisy.app.AndroidBugReportHost(Unit, canType = false)
+    // SETTINGS FOR: a game with two settings of its own (FF SPEED, REWIND); a tap on the row flips it.
+    override val gameSettings = object : com.pokedaisy.app.companion.GameSettingsControl {
+        private var own = false
+        override val thisGame get() = own
+        override fun setThisGame(on: Boolean) { own = on }
+        override val overridden = setOf(com.pokedaisy.app.companion.SharedSetting.FF_SPEED, com.pokedaisy.app.companion.SharedSetting.REWIND)
+        override fun reset() {}
+    }
+    // A 3DS game: its two rows (`*-settings-3ds-core`); AZAHAR RF picked while the game runs on Azahar (restart line).
+    init { if (n3ds) com.pokedaisy.app.companion.N3dsCore.rfRuns = true } // an Adreno device
+    override val n3dsResolution get() = if (n3ds) 3 else null
+    override val n3dsCore get() = if (n3ds) com.pokedaisy.app.companion.N3dsCore.AZAHAR_RF else null
+    override val n3dsCoreRunning get() = com.pokedaisy.app.companion.N3dsCore.AZAHAR
     // A DS game on DS CORE DSPERATE (no EXPAND): the `*-settings-expand-dsperate` shot.
     override val dsCore get() = if (dsperate) com.pokedaisy.app.companion.DsCore.DSPERATE else null
     override val dsMelonDs get() = !dsperate
+    // The QoL rows a DS game has on melonDS only: their grey line says so on DSPERATE (`*-settings-qol-dsperate`).
+    override val dsMelonDsOnly get() = if (dsperate) setOf(com.pokedaisy.app.companion.SharedSetting.TRADE_EVOS) else emptySet()
     override val battleFocus get() = battleFocusOn
+    // RAOfflineProxy's row: the stand-in's state (src/shims/RaOfflineProxy.kt), flipped by a tap.
+    override val raProxy get() = com.pokedaisy.app.achievements.RaOfflineProxy.choice.value
+    override fun setRaProxy(on: Boolean) { com.pokedaisy.app.achievements.RaOfflineProxy.choice.value = com.pokedaisy.app.achievements.RaOfflineProxy.choice.value?.copy(chosen = on) }
     override fun setBattleFocus(on: Boolean) { battleFocusOn = on }
     override val coopLock = lock
     override val coopLockActions = lock?.let {
@@ -184,6 +217,10 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     override val battleSuggestionsFirst get() = battleSuggestionsFirstOn
     override fun setBattleSuggestionsFirst(on: Boolean) { battleSuggestionsFirstOn = on }
     override fun setOneTapMoves(on: Boolean) { oneTapOn = on }
+    // The preview turns BATTLE COACH on with ONE-TAP MOVES, so the one-tap shots show both (in the app they are apart).
+    private var coachOn = oneTap
+    override val battleCoach get() = coachOn
+    override fun setBattleCoach(on: Boolean) { coachOn = on }
     private val offer = androidx.compose.runtime.mutableStateOf(expandOffer)
     override val expandOffer get() = offer.value
     override fun answerExpandOffer(turnOn: Boolean) { offer.value = false }
@@ -229,6 +266,7 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     override fun setRunIndoors(on: Boolean) { runIndoorsOn = on }
     override val runIndoorsSupported get() = true
     override val tradeEvolutionsSupported get() = true
+    override val quickHatchSupported get() = true
     private var volumePercent = 70
     override val gameVolume get() = volumePercent
     override fun setGameVolume(percent: Int) { volumePercent = percent }
@@ -258,6 +296,7 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     override val expShare get() = expShareMode
     override fun setExpShare(mode: com.pokedaisy.app.companion.data.ExpShare.Mode) { expShareMode = mode }
     override val expShareSupported get() = true
+    override val expShareModernSupported get() = true
     private var levelCapOn = false
     override val levelCap get() = levelCapOn
     override fun setLevelCap(on: Boolean) { levelCapOn = on }
@@ -272,6 +311,10 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     override fun setShinyAlert(on: Boolean) { shinyAlertOn = on }
     override val shinyHuntCount get() = 312
     override val shinyAlertSupported get() = true
+    private var uncaughtAlertOn = false
+    override val uncaughtAlert get() = uncaughtAlertOn
+    override fun setUncaughtAlert(on: Boolean) { uncaughtAlertOn = on }
+    override val uncaughtAlertSupported get() = true
     private var beepOn = true
     override val lowHpBeep get() = beepOn
     override fun setLowHpBeep(on: Boolean) { beepOn = on }
@@ -280,17 +323,36 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     override val fieldPoison get() = poisonOn
     override fun setFieldPoison(on: Boolean) { poisonOn = on }
     override val fieldPoisonSupported get() = true
+    private var catchOn = true
+    override val alwaysCatch get() = catchOn
+    override fun setAlwaysCatch(on: Boolean) { catchOn = on }
+    override val alwaysCatchSupported get() = true
+    // GAME CLOCK: NIGHT picked; SEASON in the Gen 5 games (-Pgame=BLACK).
+    private var clockPick = com.pokedaisy.app.companion.data.GameClock.Time.NIGHT.id
+    private var seasonPick = com.pokedaisy.app.companion.data.GameClock.Season.WINTER.id
+    override val hasGameClock get() = true
+    override val gameSeasons get() = with(com.pokedaisy.app.companion.data.GameClockKinds) { com.pokedaisy.app.companion.data.activeGame.hasSeasons }
+    override val gameClock get() = clockPick
+    override fun setGameClock(id: Int) { clockPick = id }
+    override val gameSeason get() = seasonPick
+    override fun setGameSeason(id: Int) { seasonPick = id }
+    private var fishOn = false
+    override val easyFishing get() = fishOn
+    override fun setEasyFishing(on: Boolean) { fishOn = on }
+    override val easyFishingSupported get() = true
     private var battleRetryOn = false
     override val battleRetry get() = battleRetryOn
     override fun setBattleRetry(on: Boolean) { battleRetryOn = on }
+    override val levelUpAllSupported get() = true
+    override fun levelUpOffer(done: (com.pokedaisy.app.companion.data.LevelUpOffer?) -> Unit) = done(previewLevelUpOffer())
     private var shinyOddsValue = com.pokedaisy.app.companion.data.ShinyOdds.NORMAL
     override val shinyOdds get() = shinyOddsValue
     override fun setShinyOdds(odds: Int) { shinyOddsValue = odds }
-    override val shinyOddsChoices get() = com.pokedaisy.app.companion.data.ShinyOdds.DEBUG_CHOICES
+    override val shinyOddsChoices get() = com.pokedaisy.app.companion.data.ShinyOdds.CHOICES
     override val shinyOddsSupported get() = com.pokedaisy.app.companion.data.activeGame == com.pokedaisy.app.companion.data.GameKind.FIRERED ||
         com.pokedaisy.app.companion.data.activeGame == com.pokedaisy.app.companion.data.GameKind.EMERALD
     override val autoRunBuiltIn get() = com.pokedaisy.app.companion.data.activeGame in com.pokedaisy.app.companion.data.GAMES_WITH_OWN_AUTO_RUN
-    override val reusableTmsBuiltIn get() = com.pokedaisy.app.companion.data.activeGame in com.pokedaisy.app.companion.data.ReusableTms.BUILT_IN
+    override val reusableTmsBuiltIn get() = com.pokedaisy.app.companion.data.ReusableTms.builtIn
     // PLAYER LOOK: the other games' heroes kept, the player in their own.
     private var lookWorn: String? = null
     override val playerLookSupported get() = true
@@ -382,6 +444,10 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     private var swap = false
     override val swapScreens get() = swap
     override fun setSwapScreens(on: Boolean) { swap = on }
+    // COMPANION BUTTON, as in a DS game on the Thor (its switch under the touch screen on the second display).
+    private var button = com.pokedaisy.app.companion.CompanionButton.ON
+    override val companionButton get() = button
+    override fun setCompanionButton(value: com.pokedaisy.app.companion.CompanionButton) { button = value }
     // SETTINGS > CHEATS: three cheats, one of them on; the master switch on.
     private var cheatsOn = true
     private var cheatList = previewCheats()
@@ -391,11 +457,22 @@ class FakeSettings(showHintsInitially: Boolean = true, initialTabs: List<String>
     override fun setCheatEnabled(index: Int, on: Boolean) {
         cheatList = cheatList.toMutableList().also { it[index] = it[index].copy(enabled = on) }
     }
-    override val gameName = "Pokémon FireRed"
+    // The running game's name, as the Library would give it.
+    override val gameName get() = when (activeGame) {
+        GameKind.EMERALD -> "Pokémon Emerald"
+        GameKind.FIRERED -> "Pokémon FireRed"
+        else -> activeGame?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Pokémon FireRed"
+    }
     override val romFileName = "firered-hack.gba"
     private var tabs = initialTabs ?: com.pokedaisy.app.companion.DEFAULT_COMPANION_TABS
     override val companionTabs get() = tabs
     override fun setCompanionTabs(tabs: List<String>) { this.tabs = tabs }
+    private var cards = com.pokedaisy.app.companion.HomeTab.DEFAULT_CARDS
+    private var places = com.pokedaisy.app.companion.HomeTab.DEFAULT_SHORTCUTS
+    override val homeCards get() = cards
+    override fun setHomeCards(cards: List<String>) { this.cards = cards }
+    override val homeShortcuts get() = places
+    override fun setHomeShortcuts(places: List<String>) { this.places = places }
     override fun guideNoticeAccepted(game: String) = true
     override fun acceptGuideNotice(game: String) {}
 }
@@ -415,8 +492,8 @@ fun boxesSnapshot(): SnapshotView {
     val first = listOf(1, 4, 7, 10, 13, 16, 19, 21, 23, 25, 27, 29, 0, 35, 37, 39, 41, 43, 46, 48, 0, 52, 54, 56, 58, 60, 63, 66, 69, 72)
     val boxes = (0 until 14).map { b ->
         val mons = when (b) {
-            // The first holds an item (the window's last line).
-            0 -> first.mapIndexed { i, sp -> if (sp == 0) null else mon(sp, 5 + i).copy(heldItemId = if (i == 0) 13 else 0) }
+            // The first holds an item (the window's last line); it and the fourth are shiny (the cell's gold and sparkle).
+            0 -> first.mapIndexed { i, sp -> if (sp == 0) null else mon(sp, 5 + i).copy(heldItemId = if (i == 0) 13 else 0, shiny = i == 0 || i == 3) }
             1 -> List(30) { i -> listOf(74, 77, 79, 81, 84).getOrNull(i / 3)?.takeIf { i % 3 == 0 }?.let { mon(it, 20 + i) } }
             else -> List(30) { null }
         }
@@ -471,6 +548,11 @@ fun snapshot() = SnapshotView(
     ),
 )
 
+/** Companion SETTINGS' QUALITY OF LIFE page opened (its rows live there, off HOME). */
+private fun SkikoComposeUiTest.openQol() {
+    onNodeWithText(com.pokedaisy.app.companion.i18n.tr("QUALITY OF LIFE")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+}
+
 class Shot(
     val name: String,
     val w: Int,
@@ -495,11 +577,58 @@ fun SkikoComposeUiTest.pressKeys(vararg keys: Int, release: Boolean = false) {
     waitForIdle()
 }
 
+/** The floating jobs ([com.pokedaisy.app.companion.ui.BackgroundTasks]): the covers pass halfway and a cloud sync, or ended. */
+fun SkikoComposeUiTest.previewBackgroundTasks(finished: Boolean = false) {
+    val tasks = com.pokedaisy.app.companion.ui.BackgroundTasks
+    runOnIdle {
+        tasks.start(tasks.COVERS, com.pokedaisy.app.companion.i18n.tr("FETCHING COVERS")).progress(12, 40, "Pokémon FireRed")
+        if (!finished) tasks.start(tasks.CLOUD, com.pokedaisy.app.companion.i18n.tr("CLOUD SYNC")).progress(3, 9, "Pokémon Emerald")
+    }
+    mainClock.advanceTimeBy(1500)
+    if (finished) {
+        runOnIdle { tasks.tasks.first().let { tasks.finish(it, com.pokedaisy.app.companion.i18n.tr("DONE — {0} ROM(S) CHECKED, {1} NEW COVER(S)", 40, 31)) } }
+        mainClock.advanceTimeBy(100)
+    }
+}
+
 /** The device's BACK for the shot being rendered; the `*-back` shots press it. */
 var previewBack = com.pokedaisy.app.companion.ui.CompanionBack()
 
 fun SkikoComposeUiTest.pressBack() {
     runOnIdle { previewBack.back() }
+    waitForIdle()
+}
+
+/** An invented kit's guide.txt, as docs/game-kits/README.md describes it. */
+private val KIT_GUIDE = """
+    # Where is
+    ## KEY ITEMS
+    What you need to get past the old mill.
+    ### The lantern
+    hint: Somebody by the river has no use for it any more.
+    has: flag 1
+    The miller gives it to you once you bring back the lost cart.
+
+    The cart is in the reeds south of the bridge.
+    ### The ferry pass
+    hint: Ask at the harbour.
+    The harbour master hands it over after the third badge.
+    ## MACHINES
+    ### The quiet one in the attic
+    It's behind the curtain.
+    # Tips
+    ## BEFORE THE FIRST GYM
+    ### Train on the hill
+    The grass on top has stronger ones than the road.
+""".trimIndent()
+
+/** L2 / R2 as the game's activity hands them over; each must be taken, or the game would get it. */
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+private fun SkikoComposeUiTest.pressTriggers(keys: com.pokedaisy.app.companion.ui.CompanionKeys, vararg pressed: String) {
+    pressed.forEach { name ->
+        waitForIdle()
+        check(runOnIdle { keys.key(com.pokedaisy.app.companion.ui.MenuKey.valueOf(name)) }) { "SETTINGS didn't take $name" }
+    }
     waitForIdle()
 }
 
@@ -530,31 +659,92 @@ fun companion(
     coopPairList: List<com.pokedaisy.app.companion.coop.CoopPair> = emptyList(),
     lock: com.pokedaisy.app.companion.coop.lock.CoopLockUi? = null,
     dsperate: Boolean = false,
+    /** A 3DS game's rows in SETTINGS (3DS RESOLUTION, 3DS CORE). */
+    n3ds: Boolean = false,
+    partyStorage: Boolean = false,
+    /** With [items]: the PC's items (a Game Boy game's): the bag's PC button switches the list to them. */
+    pcItems: Boolean = false,
+    /** TAB BAR > SHOW AS ICONS, POSITION, SIZE COMPACT. */
+    tabIcons: Boolean = false,
+    /** SHOW AS PLAIN ICONS (with [tabIcons]). */
+    plainIcons: Boolean = false,
+    tabPlace: com.pokedaisy.app.companion.ui.theme.TabBarPlace = com.pokedaisy.app.companion.ui.theme.TabBarPlace.BOTTOM,
+    tabCompact: Boolean = false,
+    /** The MAP's FLY ([PreviewFly]). */
+    fly: com.pokedaisy.app.companion.FlyAction? = null,
+    /** The game's buttons on the companion (L2 / R2 in SETTINGS). */
+    keys: com.pokedaisy.app.companion.ui.CompanionKeys? = null,
     snap: () -> SnapshotView = ::snapshot,
 ): () -> (@Composable () -> Unit) = {
     previewCapture = com.pokedaisy.app.companion.KeyCapture()
+    com.pokedaisy.app.companion.ui.theme.CustomLook.changeTabIcons(tabIcons, plainIcons)
+    com.pokedaisy.app.companion.ui.theme.CustomLook.changeTabBar(tabPlace, tabCompact)
     DeviceBattery.status.value = battery
-    val sv = snap()
+    val sv = snap().let { s -> if (pcItems) s.copy(pcItems = s.items.take(3).map { it.copy(quantity = 7) }) else s }
     val back = com.pokedaisy.app.companion.ui.CompanionBack().also { previewBack = it }
     val content: @Composable () -> Unit = {
         CompanionScreen(
-            sv, FakeSlots(), FakeSettings(hints, initialTabs = barTabs, oneTap = oneTap, expandOffer = expandOffer, expand = expand, battleFocus = battleFocus, coop = coop, coopPairList = coopPairList, lock = lock, style = style, dsperate = dsperate), FakeBattleInput(busy), initialTab = tab,
-            initialMonIndex = mon, initialCardBack = cardBack, back = back, initialSettingsRow = settingsRow, itemUse = if (items) PreviewItemUse(sv.party, bagFull) else null,
+            sv, FakeSlots(), FakeSettings(hints, initialTabs = barTabs, oneTap = oneTap, expandOffer = expandOffer, expand = expand, battleFocus = battleFocus, coop = coop, coopPairList = coopPairList, lock = lock, style = style, dsperate = dsperate, n3ds = n3ds), FakeBattleInput(busy), initialTab = tab,
+            initialMonIndex = mon, initialCardBack = cardBack, back = back, keys = keys, initialSettingsRow = settingsRow, itemUse = if (items) PreviewItemUse(sv.party, bagFull, partyStorage, pcItems) else null, fly = fly,
+            quickActions = PreviewQuick(),
         )
     }
     content
 }
 
+/** HOME's shortcuts that run a QUICK MENU action: the switches flip, the rest does nothing (two screens: no COMPANION). */
+class PreviewQuick : com.pokedaisy.app.companion.ui.QuickActions {
+    private var wild = 100
+    private var ff = false
+    override fun offered(action: com.pokedaisy.app.companion.QuickAction) =
+        action != com.pokedaisy.app.companion.QuickAction.COMPANION && action != com.pokedaisy.app.companion.QuickAction.TOUCH_SCREEN
+    override fun run(action: com.pokedaisy.app.companion.QuickAction) {
+        if (action == com.pokedaisy.app.companion.QuickAction.WILD) wild = 100 - wild
+        if (action == com.pokedaisy.app.companion.QuickAction.FF) ff = !ff
+    }
+    override fun wildEncounters() = wild
+    override fun fastForward() = ff
+}
+
+/** HOME's party in every state a row can show: healthy, hurt with a status, fainted, an Egg, two empty places. */
+fun homeStates(): SnapshotView = realSnapshot().let { s ->
+    val p = s.party
+    s.copy(party = listOf(
+        p[0].copy(heldItemId = 13, genderSymbol = com.pokedaisy.app.companion.data.GENDER_SYMBOL_MALE),
+        p[1].copy(hp = p[1].maxHp / 3, status = "PSN", nickname = "WWWWWWWWWW", heldItemId = 200),
+        p[2].copy(hp = 0, status = ""),
+        p[0].copy(isEgg = true, name = "EGG", nickname = null),
+        p[3].copy(hp = p[3].maxHp / 2, status = "SLP"),
+    ))
+}
+
 /** The preview party with personalities (the POKéMON CENTER's button needs one to check it against). */
 fun centerSnapshot() = snapshot().let { s -> s.copy(party = s.party.mapIndexed { i, m -> m.copy(personality = 0x1000L + i, moves = m.moves.mapIndexed { j, mv -> mv.copy(id = 33 + j) }) }) }
+/** The preview save with its lead an Egg (QUICK HATCH's shots). */
+fun eggSnapshot(): SnapshotView = snapshot().let { s -> s.copy(party = s.party.mapIndexed { i, m -> if (i == 0) m.copy(isEgg = true) else m }) }
+
+/** MOVE on a box Pokémon's summary (Gold / Silver / Crystal's box to box move): set by the shots that show it. */
+var previewBoxMove = false
+/** The DS games' POKéMON CENTER: NICKNAME typed on the companion. */
+var previewCenterHere = false
 
 /**
  * USE / GIVE as retail FireRed rev 1 answers them (FieldItems.kt), for every game's preview - so each
  * BagPalette shows the row mark, though the app has it on FireRed rev 1 only so far. The lead holds
  * nothing, the second a QUICK CLAW; a Potion helps whoever is below full HP.
  */
-class PreviewItemUse(private val party: List<MonView>, private val bagFull: Boolean = false) : com.pokedaisy.app.companion.ItemUse {
+class PreviewItemUse(private val party: List<MonView>, private val bagFull: Boolean = false, private val partyStorage: Boolean = false,
+    private val pcItems: Boolean = false) : com.pokedaisy.app.companion.ItemUse {
+    // The PC's items (Game Boy): the PC button switches the list; a move goes through.
+    override fun canPcItems() = pcItems
+    override fun depositsPcItem(pocket: Int) = pcItems
+    override fun withdrawPcItem(itemId: Int, quantity: Int, stack: Int, done: (com.pokedaisy.app.companion.data.PcItemResult) -> Unit) =
+        done(com.pokedaisy.app.companion.data.PcItemResult.MOVED)
+    override fun depositPcItem(itemId: Int, quantity: Int, pocket: Int, stack: Int, done: (com.pokedaisy.app.companion.data.PcItemResult) -> Unit) =
+        done(com.pokedaisy.app.companion.data.PcItemResult.MOVED)
     override fun canTake() = true
+    override fun canReorderParty() = partyStorage
+    override val partyBadge get() = if (partyStorage) "NEW" else null
     // BOXES' SWAP: the button shows, a pick goes through.
     override fun canSwapBox() = true
     override fun swapBox(box: Int, slot: Int, boxPersonality: Long, partySlot: Int, partyPersonality: Long, done: (com.pokedaisy.app.companion.data.BoxSwapResult) -> Unit) =
@@ -563,11 +753,21 @@ class PreviewItemUse(private val party: List<MonView>, private val bagFull: Bool
         done(com.pokedaisy.app.companion.data.BoxSwapResult.SWAPPED)
     override fun withdrawFromBox(box: Int, slot: Int, boxPersonality: Long, done: (com.pokedaisy.app.companion.data.BoxSwapResult) -> Unit) =
         done(com.pokedaisy.app.companion.data.BoxSwapResult.SWAPPED)
+    override fun canMoveBetweenBoxes() = previewBoxMove
+    override fun moveBetweenBoxes(from: Int, slot: Int, personality: Long, to: Int, done: (com.pokedaisy.app.companion.data.BoxMoveResult) -> Unit) =
+        done(com.pokedaisy.app.companion.data.BoxMoveResult.MOVED)
     // The POKéMON CENTER: every service; HEAL and FORGET go through, NICKNAME / RELEARN would open the game's screens.
     override fun center() = com.pokedaisy.app.companion.CenterSupport(heal = true, nickname = true, forget = true, relearn = true)
     override fun centerHeal(done: (com.pokedaisy.app.companion.data.CenterResult) -> Unit) = done(com.pokedaisy.app.companion.data.CenterResult.OK)
+    override fun nicknamesHere() = previewCenterHere
+    override fun centerNicknameTo(slot: Int, personality: Long, name: String, speciesName: String, done: (com.pokedaisy.app.companion.data.CenterResult) -> Unit) =
+        done(com.pokedaisy.app.companion.data.CenterResult.OK)
     override fun centerForget(slot: Int, personality: Long, moveIndex: Int, move: Int, done: (com.pokedaisy.app.companion.data.CenterResult) -> Unit) =
         done(com.pokedaisy.app.companion.data.CenterResult.OK)
+    // QUICK HATCH: an Egg's summary has HATCH; confirming it says to take a step.
+    override fun canHatch() = true
+    override fun hatch(slot: Int, personality: Long, done: (com.pokedaisy.app.companion.data.HatchResult) -> Unit) =
+        done(com.pokedaisy.app.companion.data.HatchResult.HATCHING)
     // PC anywhere: the button shows; a tap answers "not now" (a menu open), as the BAG pops it up.
     override fun canPc() = true
     override fun openPc(done: (com.pokedaisy.app.companion.data.ItemUseOutcome) -> Unit) =
@@ -627,14 +827,21 @@ class FakeBattleInput(override val busy: Boolean) : BattleInput {
 fun card(): SnapshotView {
     val s = snapshot()
     val kanto = activeGame == GameKind.FIRERED || activeGame == GameKind.UNBOUND
+    // Ruby / Sapphire run as EMERALD: -Pgame=EMERALD -PartRoms=<an English Ruby / Sapphire> (or -Prom) draws their own card.
+    val rubySapphire = (System.getProperty("artRoms").orEmpty().split(",") + System.getProperty("rom").orEmpty())
+        .map(::File).firstOrNull { it.isFile }
+        ?.inputStream()?.use { it.readNBytes(0xB0) }?.let { String(it, 0xAC, 3, Charsets.ISO_8859_1) in setOf("AXV", "AXP") } == true
     return s.copy(
         trainerCard = TrainerCardInfo(
-            style = when (activeGame) {
+            style = when {
+                rubySapphire -> CardStyle.RUBY_SAPPHIRE
+                else -> when (activeGame) {
                 GameKind.FIRERED -> CardStyle.KANTO
                 GameKind.UNBOUND -> CardStyle.UNBOUND
                 GameKind.GLAZED -> CardStyle.GLAZED
                 GameKind.IMPERIUM -> CardStyle.IMPERIUM
                 else -> CardStyle.HOENN
+                }
             },
             name = TrainerCardArt.enc(if (activeGame == GameKind.UNBOUND) "Kai" else if (kanto) "RED" else "MAY"),
             female = !kanto,
@@ -660,16 +867,33 @@ fun lastBallPreview(): com.pokedaisy.app.companion.data.ItemView =
 
 fun battle(state: Int): SnapshotView {
     val s = snapshot()
-    val foe = s.party[1].copy(moves = emptyList())
+    // Battle stats (Attack, Defense, Speed, Sp. Atk, Sp. Def) as gBattleMons has them: INFO's damage ranges.
+    val foe = s.party[1].copy(moves = emptyList(), battleStats = listOf(15, 14, 19, 13, 13), statStages = List(7) { 0 })
     val me = s.party[0].let { m ->
         m.copy(moves = m.moves.map { mv ->
             if (mv.power == 0) mv else mv.copy(vs = listOf(MoveVsFoe(foe.name, "1x", 100)))
-        })
+        }, battleStats = listOf(19, 17, 22, 21, 19), statStages = List(7) { 0 })
     }
     return s.copy(
         inBattle = true, battleInputState = state, battlePlayer = listOf(me), battleOpponent = listOf(foe),
         party = s.party.mapIndexed { i, m -> m.copy(personality = 0x1000L + i) },
     )
+}
+
+/** The real save of the <game>_vanilla fixture (FireRed rev 1 / Emerald), read the way the app reads it: HOME's real
+ * party, place, money, card and Pokédex. The party's icons loaded first (the screens load them in the background). */
+fun realSnapshot(): SnapshotView {
+    val (cfg, fixture) = if (activeGame == GameKind.EMERALD) NATIVE_EMERALD_RETAIL to "emerald_vanilla" else NATIVE_FIRERED_REV1 to "firered_vanilla"
+    val t = com.pokedaisy.app.companion.data.readNativeTelemetry(RamFixture(ramFixtures.resolve(fixture)), cfg)
+    // The icons the app reads from the running ROM, read from -Prom's file instead of a core (buildSnapshotView set the tables).
+    val rom = System.getProperty("rom").orEmpty()
+    val icons = com.pokedaisy.app.companion.data.DecompIconSource.tables
+    val real = com.pokedaisy.app.companion.data.buildSnapshotView(t).copy(connected = true, game = activeGame)
+    if (rom.isNotBlank()) {
+        com.pokedaisy.app.companion.data.DecompIconSource.reader = RomFile(File(rom).readBytes())
+        real.party.forEach { com.pokedaisy.app.companion.data.DecompIconSource.get(it.species) }
+    } else com.pokedaisy.app.companion.data.DecompIconSource.tables = icons
+    return real
 }
 
 /** A real shiny battle, read the way the app reads it: the <game>_shiny_battle fixture (a foe SHINY ODDS made shiny,
@@ -678,7 +902,7 @@ fun realShinyBattle(state: Int): SnapshotView {
     val (cfg, fixture) = if (activeGame == GameKind.EMERALD) NATIVE_EMERALD_RETAIL to "emerald_shiny_battle"
         else NATIVE_FIRERED_REV1 to "firered_shiny_battle"
     // The render task runs in app/src/main/assets.
-    val t = com.pokedaisy.app.companion.data.readNativeTelemetry(RamFixture(File("../../test/resources/fixtures/$fixture")), cfg.copy(shinyBelow = 8))
+    val t = com.pokedaisy.app.companion.data.readNativeTelemetry(RamFixture(ramFixtures.resolve(fixture)), cfg.copy(shinyBelow = 8))
     // buildSnapshotView points the icon loader at the ROM's tables (read through the core): keep the preview's own.
     val icons = com.pokedaisy.app.companion.data.DecompIconSource.tables
     val real = com.pokedaisy.app.companion.data.buildSnapshotView(t)
@@ -687,8 +911,78 @@ fun realShinyBattle(state: Int): SnapshotView {
     return battle(state).copy(battlePlayer = real.battlePlayer, battleOpponent = real.battleOpponent)
 }
 
+/** LEVEL UP ALL over made-up records: nine below Lv34, six below the next boss's Lv21, two with a move to answer. */
+private fun previewLevelUpOffer(): com.pokedaisy.app.companion.data.LevelUpOffer {
+    val rules = com.pokedaisy.app.companion.data.LevelUpRules(
+        com.pokedaisy.app.companion.data.MONOMYTH_PARTY_MON, expRow = { null }, baseStats = { null }, movePp = { 20 },
+    )
+    val planned = (0 until 9).map { i ->
+        com.pokedaisy.app.companion.data.PlannedRaise(
+            com.pokedaisy.app.companion.data.RosterSlot(0x02000000L + i * 100, true, ByteArray(100)),
+            com.pokedaisy.app.companion.data.RaisePlan(12, 34, 25, if (i == 0) 1 else 25, if (i < 2) listOf(85) else emptyList()),
+            intArrayOf(33, 45, 98, 84),
+        )
+    }
+    return com.pokedaisy.app.companion.data.LevelUpOffer(
+        rules, com.pokedaisy.app.companion.data.LevelUpChoice(34, planned),
+        com.pokedaisy.app.companion.data.LevelUpChoice(21, planned.take(6)), "SANTANA",
+        partyLowest = 12, pcLowest = 9, planAt = { planned },
+    )
+}
+
 /** The wild foe shiny (SHINY ODDS' marks). */
 fun SnapshotView.shinyFoe(): SnapshotView = copy(battleOpponent = battleOpponent.map { it.copy(shiny = true) })
+
+/** A wild battle the game's ball throw reads (battle INFO's CATCH line): the foe at a third of its HP and asleep, a bag of
+ * eight kinds of ball, the foe's EV yield. */
+fun SnapshotView.withCatch(): SnapshotView {
+    val foe = battleOpponent.first().let { it.copy(hp = (it.maxHp / 3).coerceAtLeast(1), status = "SLP", evYield = listOf(0, 1, 0, 1, 0, 0)) }
+    val types = foe.types.map(::typeIdOf)
+    // The balls' icons are the ROM's (never bundled): from -Prom, else the retail ROM where the tests find it, if it's there.
+    val (cfg, name) = if (activeGame == GameKind.EMERALD) NATIVE_EMERALD_RETAIL to "Pokemon - Emerald Version (USA, Europe).gba"
+        else NATIVE_FIRERED_REV1 to "Pokemon - FireRed Version (USA, Europe) (Rev 1).gba"
+    val rom = System.getProperty("rom").orEmpty().ifBlank { "${System.getProperty("user.home")}/Downloads/Game ROMs & Emulation/gba/$name" }
+    if (File(rom).isFile && !com.pokedaisy.app.companion.data.DecompIconSource.tables.itemPresent) {
+        com.pokedaisy.app.companion.data.DecompIconSource.reader = RomFile(File(rom).readBytes())
+        com.pokedaisy.app.companion.data.DecompIconSource.tables =
+            com.pokedaisy.app.companion.data.DecompIconSource.tables.copy(itemIconTable = cfg.iconTables.itemIconTable)
+    }
+    // The DS games add the Dusk and Quick Balls, and HeartGold / SoulSilver the Apricorn ones (Fast, Heavy, Moon); Origin
+    // HeartGold its own throw with the Dream and Beast Balls.
+    val origin = com.pokedaisy.app.companion.data.originHeartGold
+    val family = when {
+        origin -> com.pokedaisy.app.companion.data.CatchFamily.ORIGIN
+        else -> when (activeGame) {
+        GameKind.PLATINUM -> com.pokedaisy.app.companion.data.CatchFamily.PLATINUM
+        GameKind.HEARTGOLD, GameKind.SOULSILVER -> com.pokedaisy.app.companion.data.CatchFamily.HEARTGOLD
+        else -> com.pokedaisy.app.companion.data.CatchFamily.GEN3
+        }
+    }
+    val dsBalls = when (family) {
+        com.pokedaisy.app.companion.data.CatchFamily.GEN3 -> emptyList()
+        com.pokedaisy.app.companion.data.CatchFamily.PLATINUM -> listOf(13 to 3, 15 to 2)
+        com.pokedaisy.app.companion.data.CatchFamily.HEARTGOLD -> listOf(13 to 3, 15 to 2, 492 to 1, 495 to 2, 498 to 1)
+        com.pokedaisy.app.companion.data.CatchFamily.ORIGIN -> listOf(15 to 2, 492 to 1, 495 to 2, 683 to 1, 684 to 1)
+    }
+    val balls = (listOf(4 to 10, 3 to 5, 2 to 2, 6 to 3, 8 to 4, 10 to 2, 9 to 1, 12 to 1) + dsBalls).map { (id, n) ->
+        ItemView(id, com.pokedaisy.app.companion.data.itemName(id), n, com.pokedaisy.app.companion.data.spriteAsset("items", id), POCKET_POKE_BALLS)
+    }
+    return copy(
+        battleOpponent = listOf(foe), items = items.filter { it.pocket != POCKET_POKE_BALLS } + balls, isTrainerBattle = false,
+        // Origin's critical capture counts the Pokedex's caught kinds: 40 of them here.
+        pokedex = if (origin) com.pokedaisy.app.companion.data.PokedexState(
+            com.pokedaisy.app.companion.data.POKEDEX_ORIGIN, (1..60).toSet(), (1..40).toSet(), true) else pokedex,
+        catchRead = com.pokedaisy.app.companion.data.CatchRead(
+            0x4, 0x8 or 0x200, foe.species, foe.level, foe.hp, foe.maxHp, 0x2,
+            types.getOrElse(0) { TYPE_NONE }, types.getOrElse(1) { TYPE_NONE }, catchRate = 45, turnCounter = 6,
+            family = family, terrain = if (family == com.pokedaisy.app.companion.data.CatchFamily.GEN3) -1 else 0,
+            timeOfDay = if (family == com.pokedaisy.app.companion.data.CatchFamily.GEN3) -1 else 1, fishing = false,
+            gender = 0, playerSpecies = party.firstOrNull()?.species ?: 0, playerLevel = party.firstOrNull()?.level ?: 0,
+            playerGender = 0, baseSpeed = 65, weightHg = 900,
+            statusSlot = if (origin) 2 else -1, ability = if (origin) 0 else -1, badges = if (origin) 3 else -1,
+        ),
+    )
+}
 
 /** A trainer battle (Brock-like): the party's lead against an Onix, a fainted
  * Geodude and a third, unseen Pokémon behind it - move verdicts computed for real. */
@@ -717,6 +1011,21 @@ fun trainerBattle(state: Int, six: Boolean = false): SnapshotView {
     )
 }
 
+/** A double battle for BATTLE FOCUS: the party's first two against the trainer's GEODUDE and ONIX, [asking] the battler
+ * the game asks about. */
+fun focusDouble(asking: Int): SnapshotView {
+    val t = trainerBattle(BATTLE_INPUT_ACTION_SELECT).withBench()
+    val foes = listOf(t.enemyParty[2], t.enemyParty[1].copy(hp = 9))
+    val mine = listOf(t.party[0], t.party[1])
+    return t.copy(
+        isDoubleBattle = true, battlePlayer = mine, battleOpponent = foes, battleActiveBattler = asking,
+        playerBattlers = listOf(0, 1),
+    )
+}
+
+/** The content description of [focusDouble]'s second foe's slot. */
+fun focusDoubleFoeLabel(): String = focusDouble(0).battleOpponent[1].let { com.pokedaisy.app.companion.i18n.tr("{0} Lv {1}", it.name, it.level) }
+
 /** A fuller party behind the lead, so SUGGESTIONS has picks to rank (Squirtle's
  * Water Gun and Bulbasaur's Vine Whip are 4x on Onix; Pidgey is weak to Rock). */
 fun SnapshotView.withBench(): SnapshotView {
@@ -744,7 +1053,10 @@ class RomFile(private val rom: ByteArray) : MemoryReader {
     }
 }
 
-/** Serves RAM reads from a save fixture's ewram.bin / iwram.bin (app/src/test/resources/fixtures). */
+// Preview render tasks run from app/src/main/assets. The fixtures are your own captures (test-fixtures/README.md).
+private val ramFixtures = File("../../../../test-fixtures/resources/fixtures")
+
+/** Serves RAM reads from a save fixture's ewram.bin / iwram.bin. */
 class RamFixture(dir: File) : MemoryReader {
     private val ewram = File(dir, "ewram.bin").readBytes()
     private val iwram = File(dir, "iwram.bin").readBytes()
@@ -762,6 +1074,13 @@ class RamFixture(dir: File) : MemoryReader {
  */
 fun liveGuide(): ((SnapshotView) -> SnapshotView)? {
     val path = System.getProperty("rom").orEmpty()
+    // Gold / Silver: a new save's flags (no badges, daytime) on ROUTE 29 (map 24.3, landmark 2): HERE and NEXT BOSS from their world, no ROM.
+    if (activeGame == GameKind.GOLD || activeGame == GameKind.SILVER) {
+        val d = com.pokedaisy.app.companion.data.SaveBank(0x10000, 0, 16) to byteArrayOf(0, 0)
+        val tod = com.pokedaisy.app.companion.data.SaveBank(0x10000, 0, 1) to byteArrayOf(1, 0)
+        val progress = com.pokedaisy.app.companion.data.SaveProgress(ByteArray(256), ByteArray(0), flagBanks = listOf(d), varBanks = listOf(tod))
+        return { s -> s.copy(progress = progress, mapGroup = 24, mapNum = 3, location = lookupLocation(2), regionMapSectionId = 2) }
+    }
     val (cfg, fixture) = when (activeGame) {
         GameKind.EMERALD -> if (com.pokedaisy.app.companion.data.emeraldLegacy) com.pokedaisy.app.companion.data.NATIVE_EMERALD_LEGACY to "emerald_legacy"
             else NATIVE_EMERALD_RETAIL to "emerald_vanilla"
@@ -773,7 +1092,7 @@ fun liveGuide(): ((SnapshotView) -> SnapshotView)? {
     val tables = cfg.guideTables!!
     PokedexSource.reader = RomFile(File(path).readBytes())
     // The render task runs in app/src/main/assets. -Phour=22: the game's clock at that hour (Lazarus's night lists).
-    val fixtureRam = RamFixture(File("../../test/resources/fixtures/$fixture"))
+    val fixtureRam = RamFixture(ramFixtures.resolve(fixture))
     val hour = System.getProperty("hour").orEmpty().toIntOrNull()
     val hourAddr = tables.nightWild?.hourAddr
     val ram = if (hour == null || hourAddr == null) fixtureRam else object : MemoryReader {
@@ -801,17 +1120,56 @@ fun guideTown(game: GameKind) = when (game) {
 }
 
 /**
+ * The DEX page of a Pokémon with several forms, for Dreamstone Mysteries from -Prom: a few forms (RATICATE's, opened on the
+ * second as a link from one would, and tapped back to the first) and more than the strip holds (UNOWN); empty without a ROM.
+ */
+fun dexFormShots(game: GameKind, w: Int, h: Int, d: Float): List<Shot> {
+    val path = System.getProperty("rom").orEmpty()
+    if (game != GameKind.DREAMSTONE || path.isBlank()) return emptyList()
+    val cfg = com.pokedaisy.app.companion.data.NATIVE_DREAMSTONE
+    PokedexSource.reader = RomFile(File(path).readBytes())
+    // The strip's icons, from the ROM too.
+    com.pokedaisy.app.companion.data.DecompIconSource.reader = PokedexSource.reader
+    com.pokedaisy.app.companion.data.DecompIconSource.tables = cfg.iconTables
+    val dex = com.pokedaisy.app.companion.data.readPokedexState(RamFixture(ramFixtures.resolve("dreamstone")), cfg, cfg.pokedex!!) ?: return emptyList()
+    fun shot(name: String, national: Int, form: Int, section: com.pokedaisy.app.companion.ui.DexSection, tap: (SkikoComposeUiTest.() -> Unit)? = null) =
+        Shot("dreamstone-dex-forms-$name", w, h, d, {
+            val content: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.theme.AppTheme {
+                    val ui = androidx.compose.runtime.remember {
+                        com.pokedaisy.app.companion.ui.DexUiState(androidx.compose.foundation.lazy.LazyListState())
+                            .apply { openForm(national, form); this.section = section }
+                    }
+                    com.pokedaisy.app.companion.ui.CompanionScreenSize { com.pokedaisy.app.companion.ui.PokedexEntryScreen(dex, ui, ui.open ?: national, guide = cfg.guideTables) }
+                }
+            }
+            content
+        }) { tap?.invoke(this) }
+    val raticate = PokedexSource.formsOf(dex.tables, 20).species
+    return listOf(
+        shot("link", 20, raticate[1], com.pokedaisy.app.companion.ui.DexSection.INFO),
+        shot("evolve", 20, raticate[1], com.pokedaisy.app.companion.ui.DexSection.EVOLVE),
+        shot("tap", 20, raticate[1], com.pokedaisy.app.companion.ui.DexSection.INFO) {
+            waitForIdle()
+            onNodeWithContentDescription("${speciesName(raticate[0])}: form 1").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        shot("many", 201, PokedexSource.formsOf(dex.tables, 201).species.last(), com.pokedaisy.app.companion.ui.DexSection.INFO),
+        shot("one", 152, 0, com.pokedaisy.app.companion.ui.DexSection.INFO),
+    )
+}
+
+/**
  * The DEX page's sections (INFO / EVOLVE / AREA / MOVES) for retail FireRed / Emerald,
  * read from -Prom with the save fixture's dex flags; empty without a ROM.
  */
 fun dexShots(game: GameKind, live: ((SnapshotView) -> SnapshotView)?, w: Int, h: Int, d: Float): List<Shot> {
-    if (live == null) return emptyList()
+    if (live == null || game == GameKind.GOLD || game == GameKind.SILVER) return emptyList()   // Gold / Silver's live is the guide's alone
     val (cfg, fixture) = when {
         game == GameKind.EMERALD && com.pokedaisy.app.companion.data.emeraldLegacy -> com.pokedaisy.app.companion.data.NATIVE_EMERALD_LEGACY to "emerald_legacy"
         game == GameKind.EMERALD -> NATIVE_EMERALD_RETAIL to "emerald_vanilla"
         else -> NATIVE_FIRERED_REV1 to "firered_vanilla"
     }
-    val dex = com.pokedaisy.app.companion.data.readPokedexState(RamFixture(File("../../test/resources/fixtures/$fixture")), cfg, cfg.pokedex!!)
+    val dex = com.pokedaisy.app.companion.data.readPokedexState(RamFixture(ramFixtures.resolve(fixture)), cfg, cfg.pokedex!!)
         ?: return emptyList()
     val g = game.name.lowercase()
     // EEVEE's family / INFO, MAGIKARP's rods and routes (Emerald: ZIGZAGOON's), BULBASAUR's moves (Emerald: TREECKO's).
@@ -821,8 +1179,66 @@ fun dexShots(game: GameKind, live: ((SnapshotView) -> SnapshotView)?, w: Int, h:
         com.pokedaisy.app.companion.ui.DexSection.AREA to if (game == GameKind.EMERALD) 263 else 129,
         com.pokedaisy.app.companion.ui.DexSection.MOVES to if (game == GameKind.EMERALD) 252 else 1,
     )
-    return entries.map { (section, entry) ->
-        Shot("$g-dex-${section.name.lowercase()}", w, h, d, {
+    // The list's filters: a type relation with a stat SORT, NAME's letter grid, PARTY + PC (five caught entries stand in
+    // for the party and boxes), and the pick-lists.
+    fun listShot(name: String, setUp: com.pokedaisy.app.companion.ui.DexUiState.() -> Unit, tap: (SkikoComposeUiTest.() -> Unit)? = null) =
+        Shot("$g-dex-list-$name", w, h, d, {
+            val holdings = dex.caught.sorted().take(5).withIndex().associate { (i, n) -> PokedexSource.speciesFor(dex.tables, n) to i }
+            val content: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.theme.AppTheme {
+                    val ui = androidx.compose.runtime.remember {
+                        com.pokedaisy.app.companion.ui.DexUiState(androidx.compose.foundation.lazy.LazyListState()).apply(setUp)
+                    }
+                    com.pokedaisy.app.companion.ui.CompanionScreenSize { com.pokedaisy.app.companion.ui.PokedexScreen(dex, ui, holdings = holdings) }
+                }
+            }
+            content
+        }) { waitUntil(5_000) { onAllNodesWithText("LOADING").fetchSemanticsNodes().isEmpty() }; tap?.invoke(this) }
+    // Back from an entry of a sorted list: the list is where the entry is (three rows above it), not at its top.
+    var backUi: com.pokedaisy.app.companion.ui.DexUiState? = null
+    val backEntry = dex.caught.sorted().getOrNull(3) ?: 1
+    val backShot = Shot("$g-dex-list-sorted-back", w, h, d, {
+        val content: @Composable () -> Unit = {
+            com.pokedaisy.app.companion.ui.theme.AppTheme {
+                val ui = androidx.compose.runtime.remember {
+                    com.pokedaisy.app.companion.ui.DexUiState(androidx.compose.foundation.lazy.LazyListState())
+                        .apply { sort = com.pokedaisy.app.companion.data.DexSort.SPEED }.also { backUi = it }
+                }
+                com.pokedaisy.app.companion.ui.CompanionScreenSize {
+                    val open = ui.open
+                    if (open != null) com.pokedaisy.app.companion.ui.PokedexEntryScreen(dex, ui, open)
+                    else com.pokedaisy.app.companion.ui.PokedexScreen(dex, ui)
+                }
+            }
+        }
+        content
+    }) {
+        waitUntil(5_000) { onAllNodesWithText("LOADING").fetchSemanticsNodes().isEmpty() }
+        runOnIdle { backUi!!.open = backEntry }
+        waitForIdle()
+        runOnIdle { backUi!!.open = null }
+        waitForIdle()
+        println("sorted-back: entry No.$backEntry = species ${PokedexSource.speciesFor(dex.tables, backEntry)}, first row index ${backUi!!.list.firstVisibleItemIndex}")
+    }
+    val listShots = listOf(
+        backShot,
+        listShot("query", {
+            filter = com.pokedaisy.app.companion.ui.DexFilter.SEEN
+            type = "Water"; relation = com.pokedaisy.app.companion.data.TypeRelation.HITS
+            sort = com.pokedaisy.app.companion.data.DexSort.ATTACK
+        }),
+        listShot("name-grid", { name = "AR"; typing = true }),
+        listShot("name", { name = "AR"; sort = com.pokedaisy.app.companion.data.DexSort.SPEED }),
+        listShot("held", { filter = com.pokedaisy.app.companion.ui.DexFilter.HELD; sort = com.pokedaisy.app.companion.data.DexSort.TOTAL }),
+        listShot("relation-pick", {}) {
+            onNodeWithText("TYPE: ALL").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("WATER").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        listShot("sort-pick", {}) { onNodeWithText("SORT: DEX NO.").performSemanticsAction(SemanticsActions.OnClick) },
+    )
+    fun entryShot(name: String, section: com.pokedaisy.app.companion.ui.DexSection, entry: Int, action: SkikoComposeUiTest.() -> Unit = {}) =
+        Shot(name, w, h, d, {
             val s = live(snapshot())
             val content: @Composable () -> Unit = {
                 com.pokedaisy.app.companion.ui.theme.AppTheme {
@@ -834,7 +1250,61 @@ fun dexShots(game: GameKind, live: ((SnapshotView) -> SnapshotView)?, w: Int, h:
                 }
             }
             content
-        })
+        }, action)
+    // A tap on ABILITY: what each does, in the game's words (the ROM's table: -Prom).
+    val abilityShot = entryShot("$g-dex-ability", com.pokedaisy.app.companion.ui.DexSection.INFO, 133) {
+        waitUntil(5_000) { onAllNodesWithText("ABILITY").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("ABILITY")[0].performClick()
+    }
+    return listShots + entries.map { (section, entry) -> entryShot("$g-dex-${section.name.lowercase()}", section, entry) } + abilityShot
+}
+
+/**
+ * The Game Boy games' DEX sections from -Prom (the cart's own evolution table, the guide world's wild Pokemon): EEVEE's
+ * family and a few more, a Pokemon's AREA. Every entry seen and caught; empty without a ROM.
+ */
+fun gbDexShots(game: GameKind, w: Int, h: Int, d: Float): List<Shot> {
+    val path = System.getProperty("rom").orEmpty()
+    if (path.isBlank()) return emptyList()
+    val tables = when (game) {
+        GameKind.YELLOW -> com.pokedaisy.app.companion.data.POKEDEX_YELLOW
+        GameKind.RED -> com.pokedaisy.app.companion.data.POKEDEX_RED
+        GameKind.BLUE -> com.pokedaisy.app.companion.data.POKEDEX_BLUE
+        GameKind.CRYSTAL, GameKind.GOLD, GameKind.SILVER -> com.pokedaisy.app.companion.data.activeGen2.pokedex ?: return emptyList()
+        else -> return emptyList()
+    }
+    val gen2 = tables.gen2 != null
+    val all = (1..tables.nationalCount).toSet()
+    val dex = com.pokedaisy.app.companion.data.PokedexState(tables, all, all, true)
+    val g = game.name.lowercase()
+    val entries = listOf("evolve" to 133, "area" to if (gen2) 163 else 16) +
+        if (gen2) listOf("evolve-tyrogue" to 236, "evolve-slowpoke" to 79) else listOf("evolve-kadabra" to 64)
+    // The GUIDE's EVOLUTIONS, from the same links (the snapshot given the dex, as a game's sample has it).
+    val guide = Shot("$g-gb-guide-evolutions", w, h, d, companion("GUIDE", barTabs = listOf("GUIDE", "PARTY")) {
+        val bytes = File(path).readBytes()
+        com.pokedaisy.app.companion.data.Gen1Dex.rom = bytes
+        PokedexSource.reader = RomFile(bytes)
+        snapshot().copy(pokedex = dex)
+    }) {
+        onAllNodesWithText("EVOLUTIONS").let { if (it.fetchSemanticsNodes().isNotEmpty()) it[0].performClick() }
+        waitForIdle()
+    }
+    return listOf(guide) + entries.map { (name, entry) ->
+        val section = if (name.startsWith("area")) com.pokedaisy.app.companion.ui.DexSection.AREA else com.pokedaisy.app.companion.ui.DexSection.EVOLVE
+        Shot("$g-gb-dex-$name", w, h, d, {
+            val bytes = File(path).readBytes()
+            com.pokedaisy.app.companion.data.Gen1Dex.rom = bytes
+            PokedexSource.reader = RomFile(bytes)
+            val content: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.theme.AppTheme {
+                    val ui = androidx.compose.runtime.remember {
+                        com.pokedaisy.app.companion.ui.DexUiState(androidx.compose.foundation.lazy.LazyListState()).apply { open = entry; this.section = section }
+                    }
+                    com.pokedaisy.app.companion.ui.CompanionScreenSize { com.pokedaisy.app.companion.ui.PokedexEntryScreen(dex, ui, entry, guide = null) }
+                }
+            }
+            content
+        }) { waitUntil(5_000) { onAllNodesWithText("LOADING...").fetchSemanticsNodes().isEmpty() } }
     }
 }
 
@@ -939,6 +1409,51 @@ fun withHidden(make: () -> androidx.activity.ComponentActivity): androidx.activi
     return make()
 }
 
+/** GAME KITS' page: two kits a player added (one turned off) and one this app can't read. */
+fun withKits(make: () -> androidx.activity.ComponentActivity): androidx.activity.ComponentActivity {
+    val ctx = android.content.Context()
+    val dir = File(ctx.filesDir, "kits").apply { deleteRecursively(); mkdirs() }
+    fun kit(id: String, name: String, author: String, title: String) = """
+        format = 1
+
+        [kit]
+        id = '$id'
+        name = '$name'
+        author = '$author'
+        version = 2
+
+        [game]
+        title = '$title'
+        engine = 'emerald'
+        sha1 = '0123456789abcdef0123456789abcdef01234567'
+
+        [config]
+        base = 'emerald'
+    """.trimIndent()
+    fun zip(text: String) = java.io.ByteArrayOutputStream().also { bos ->
+        java.util.zip.ZipOutputStream(bos).use { z -> z.putNextEntry(java.util.zip.ZipEntry("kit.toml")); z.write(text.toByteArray()); z.closeEntry() }
+    }.toByteArray()
+    File(dir, "sam.emberlight.pdkit").writeBytes(zip(kit("sam.emberlight", "Emberlight", "Sam", "Emberlight Version")))
+    File(dir, "rio.tidewalker.pdkit").writeBytes(zip(kit("rio.tidewalker", "Tidewalker", "Rio", "Tidewalker 2")))
+    File(dir, "old.thing.pdkit").writeBytes(zip(kit("old.thing", "Old", "Someone", "Old").replace("format = 1", "format = 9")))
+    Prefs(ctx).gameKitsOff = setOf("rio.tidewalker")
+    Prefs(ctx).gameKitsNoticeSeen = false
+    com.pokedaisy.app.GameKitFiles.load(ctx)
+    // OFFICIAL KITS' list (the catalog), invented: two to GET, one that needs a newer app.
+    com.pokedaisy.app.companion.kits.OfficialKitCatalogs.set(com.pokedaisy.app.companion.kits.OfficialKitCatalog.parse("""
+        {"format": 1, "kits": [
+          {"id": "official.starfall", "version": 1, "file": "official.starfall-1.pdkit", "name": "Starfall", "author": "PokeDaisy",
+           "title": "Starfall Version", "platform": "gba", "builds": [{"name": "v2", "version": "2.0"}, {"name": "v2-1", "version": "2.1 QoL"}],
+           "parts": ["dex", "guide"], "minApp": "1.0.0", "size": 9216},
+          {"id": "official.mossgrove", "version": 3, "file": "official.mossgrove-3.pdkit", "name": "Mossgrove", "author": "PokeDaisy",
+           "title": "Mossgrove", "platform": "nds", "builds": [{"name": "fr", "version": "French cart"}], "minApp": "1.0.0", "size": 3072},
+          {"id": "official.cinderpeak", "version": 1, "file": "official.cinderpeak-1.pdkit", "name": "Cinder Peak", "author": "PokeDaisy",
+           "title": "Cinder Peak", "platform": "gba", "builds": [{"name": "v1", "version": "1.0"}], "minApp": "9.0.0"}
+        ]}
+    """.trimIndent()), System.currentTimeMillis())
+    return make()
+}
+
 /** Runs the activity's onCreate against a fake library and returns what it passed to setContent. */
 /** The preview library dated ([com.pokedaisy.app.RomAdded]): every game set up a week ago, but
  * Gaia and Lazarus added an hour and a day-and-a-half ago (only Gaia still NEW), Unbound just now. */
@@ -980,6 +1495,7 @@ fun platformLibrary(view: com.pokedaisy.app.companion.data.LibraryView = com.pok
         "Pokemon - Crystal Version (USA, Europe) (Rev 1).gbc" to Triple("Pokémon Crystal", "GBC", "GBC"),
         "Pokemon Crystal Clear (v2.6.0).gbc" to Triple("Pokémon Crystal Clear", "HACK", "GBC"),
         "4997 - Pokemon - Platinum Version (USA).nds" to Triple("Pokémon Platinum", "NDS", "NDS"),
+        "Pokemon Emerald Randomized (seed 482913).gba" to Triple("Pokémon Emerald (Randomized)", "GBA", "GBA"),
     )
     extra.keys.forEach { File(roms, it).apply { writeText("x"); setLastModified(1_700_000_000_000L) } }
     // Dated a week ago like the others (datedLibrary), so they aren't NEW.
@@ -1041,7 +1557,7 @@ fun palPark(setup: com.pokedaisy.app.companion.ui.PalParkState.() -> Unit = {}):
 fun transfer(setup: com.pokedaisy.app.companion.ui.PokeTransferState.() -> Unit = {}): () -> (@Composable () -> Unit) = {
     val state = transferDemo().apply(setup)
     val content: @Composable () -> Unit = { com.pokedaisy.app.companion.ui.SaveEditorText {
-        com.pokedaisy.app.companion.ui.PokeTransferScreen(state, com.pokedaisy.app.companion.ui.rememberGbaTextMetrics(), onBack = {}, onSave = {})
+        com.pokedaisy.app.companion.ui.PokeTransferScreen(state, com.pokedaisy.app.companion.ui.rememberGbaTextMetrics(), onBack = {}, onSave = {}, iconsGen4 = demoIcons, iconsGen5 = demoIcons)
     } }
     content
 }
@@ -1089,6 +1605,16 @@ fun previewThemeDay(t: com.pokedaisy.app.companion.ui.theme.ThemeSpec): kotlinx.
 
 /** What PokeDaisyApp.onCreate hands the shared screens on Android: art files and theme storage over the shim Context. */
 fun installPreviewHosts() {
+    // Every screen as the next release has it: every batch on (-PflagsOff=true: as players have it now).
+    (System.getProperty("flagsOff") != "true").let {
+        com.pokedaisy.app.companion.FlaggedFeatures.settingsPlus = it
+        com.pokedaisy.app.companion.FlaggedFeatures.modernLook = it
+        com.pokedaisy.app.companion.FlaggedFeatures.gameSettings = it
+        com.pokedaisy.app.companion.FlaggedFeatures.homeTab = it
+        com.pokedaisy.app.companion.FlaggedFeatures.shinyHunt = it
+        com.pokedaisy.app.companion.FlaggedFeatures.spoilerFree = it
+        com.pokedaisy.app.companion.FlaggedFeatures.missions = it
+    }
     val context = android.content.Context()
     com.pokedaisy.app.companion.data.RomArt.filesDir = okio.Path.Companion.run { context.filesDir.toOkioPath() }
     val prefs = Prefs(context)
@@ -1116,7 +1642,7 @@ fun wearPreviewTheme(t: com.pokedaisy.app.companion.ui.theme.ThemeSpec) {
     com.pokedaisy.app.companion.ui.theme.AppColors.applyTheme(t)
 }
 
-private fun themeNamed(label: String) =
+internal fun themeNamed(label: String) =
     (com.pokedaisy.app.companion.ui.theme.APP_THEMES + com.pokedaisy.app.companion.ui.theme.SEASONAL_THEMES).first { it.label == label }
 
 /** The Library with a theme on: [label]'s (English) saved before it opens. */
@@ -1131,10 +1657,62 @@ fun seasonalLibrary(label: String) = run {
     LibraryActivity().apply { seasonalTheme = t }
 }
 
+/**
+ * MY LOOK with things added, for its shots: two themes from files (MIDNIGHT worn when [wearTheme]), a font (the app's own
+ * Nunito under another name, standing in for a player's), and with [picture] a drawn landscape behind the app ([companion]:
+ * behind the companion too). No third-party picture or font is ever used here.
+ */
+fun withMyLook(picture: Boolean = false, companion: Boolean = false, wearTheme: Boolean = false, wearFont: Boolean = false) {
+    val look = com.pokedaisy.app.companion.ui.theme.CustomLook
+    fun theme(json: String) = com.pokedaisy.app.companion.ui.theme.ThemeFiles.import(mapOf("theme.json" to json.encodeToByteArray()))
+    val midnight = theme("""{ "name": "MIDNIGHT", "color": "#3D6FE0", "glows": ["#C4DAFF", "#FFD6E8", "#D6F0FF"] }""")
+    theme("""{ "name": "PEACH", "color": "#E8743C" }""")
+    val font = look.addFont("Rounded Demo.ttf", File("fonts/Nunito-ExtraBold.ttf").readBytes())
+    if (wearTheme) { Prefs(android.content.Context()).appTheme = midnight.id; com.pokedaisy.app.companion.ui.theme.AppColors.applyTheme(midnight) }
+    if (wearFont) com.pokedaisy.app.companion.ui.theme.AppFonts.wear(font)
+    if (picture) {
+        look.previewApp = demoLookPicture()
+        look.setBackground(false, com.pokedaisy.app.companion.ui.theme.LookBackground.PICTURE)
+    }
+    if (companion) {
+        look.previewCompanion = demoLookPicture()
+        look.setBackground(true, com.pokedaisy.app.companion.ui.theme.LookBackground.SAME_AS_APP)
+    }
+}
+
+/** The library's view pick-list (the header's view button), then [label]'s view. */
+fun androidx.compose.ui.test.SkikoComposeUiTest.pickLibraryView(label: String) {
+    onNodeWithContentDescription("Library view").performSemanticsAction(SemanticsActions.OnClick)
+    // By its action, not a pointer: in MODERN and upright the pick-list's row could be outside the window's input area.
+    // MODERN writes its pick-lists in mixed case ("Spotlight").
+    onNodeWithText(label, ignoreCase = true).performSemanticsAction(SemanticsActions.OnClick)
+}
+
+/** A landscape drawn in code (a dusk sky, a sun, two rows of hills): MY LOOK's stand-in for a player's photo. */
+fun demoLookPicture(w: Int = 1280, h: Int = 720): androidx.compose.ui.graphics.ImageBitmap {
+    val px = IntArray(w * h)
+    fun mix(a: Int, b: Int, t: Float): Int {
+        fun ch(s: Int) = (((a shr s) and 0xFF) * (1 - t) + ((b shr s) and 0xFF) * t).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+    val sunX = w * 0.68f; val sunY = h * 0.5f; val sunR = h * 0.16f
+    for (y in 0 until h) for (x in 0 until w) {
+        var c = mix(0xFF8C78D0.toInt(), 0xFFFFCDA0.toInt(), (y.toFloat() / (h * 0.72f)).coerceIn(0f, 1f))
+        val d = kotlin.math.hypot(x - sunX, y - sunY)
+        if (d < sunR) c = mix(c, 0xFFFFF2C8.toInt(), 0.9f) else if (d < sunR * 2.2f) c = mix(c, 0xFFFFE8B8.toInt(), 0.35f * (1 - (d - sunR) / (sunR * 1.2f)).coerceIn(0f, 1f))
+        val far = h * (0.66f + 0.06f * kotlin.math.sin(x / (w * 0.13f)))
+        val near = h * (0.8f + 0.07f * kotlin.math.sin(x / (w * 0.21f) + 1.7f))
+        if (y > far) c = mix(0xFF5E8F9E.toInt(), 0xFF4A7686.toInt(), ((y - far) / (h - far)).coerceIn(0f, 1f))
+        if (y > near) c = mix(0xFF3F6B5E.toInt(), 0xFF2C5046.toInt(), ((y - near) / (h - near)).coerceIn(0f, 1f))
+        px[y * w + x] = c
+    }
+    return com.pokedaisy.app.companion.ui.imageBitmapOf(px, w, h)
+}
+
 /** The activity [activity] made last (a shot's action presses its keys). */
 var lastActivity: androidx.activity.ComponentActivity? = null
 
-fun activity(expandIntro: Boolean = false, start: Boolean = false, battleStyleIntro: Boolean = false, make: () -> androidx.activity.ComponentActivity): () -> (@Composable () -> Unit) = {
+fun activity(expandIntro: Boolean = false, start: Boolean = false, battleStyleIntro: Boolean = false, customizeIntro: Int? = null, make: () -> androidx.activity.ComponentActivity): () -> (@Composable () -> Unit) = {
     val ctx = android.content.Context()
     val roms = File(ctx.filesDir, "roms").apply { mkdirs() }
     // Dump-style file names, as players have them; firered-hack stays unrecognised (a hack it doesn't know).
@@ -1158,13 +1736,15 @@ fun activity(expandIntro: Boolean = false, start: Boolean = false, battleStyleIn
     File(ctx.filesDir, "saves").mkdirs()
     File(ctx.filesDir, "saves/firered-hack.sav").writeText("x")
     val prefs = Prefs(ctx)
-    // ScreenScraper off, as players get it (FeatureFlags): its shots turn it on with withScreenScraper in their make().
-    com.pokedaisy.app.BuildConfig.FEATURE_SCREENSCRAPER = false
-    com.pokedaisy.app.ScreenScraperClient.enabled = false
+    // ScreenScraper on, as players get it since 2026-11-23 (FeatureFlags): signed out, so it shows no media.
+    com.pokedaisy.app.BuildConfig.FEATURE_SCREENSCRAPER = true
+    com.pokedaisy.app.ScreenScraperClient.enabled = true
     // EXPAND's one-time introduction covers the Library: only its own shot shows it.
     prefs.expandIntroSeen = !expandIntro
     // BATTLE STYLE's one-time pick, likewise.
     prefs.battleStyleAsked = !battleStyleIntro
+    // CUSTOMIZE's one-time ask, likewise (its value: FirstLook's ASK_DUE, or ASK_LATER for the second ask without LATER).
+    prefs.customizeAsk = customizeIntro ?: com.pokedaisy.app.companion.FirstLook.ASK_DONE
     prefs.battleStyle = 0
     // The classic library, no ScreenScraper popup: the launcher / popup shots turn them on in their make().
     prefs.dualScreenLauncher = false
@@ -1180,6 +1760,24 @@ fun activity(expandIntro: Boolean = false, start: Boolean = false, battleStyleIn
     prefs.savesDirOverride = null
     prefs.gameAspect = com.pokedaisy.app.companion.GameAspect.ORIGINAL
     prefs.statusBar = false
+    // MY LOOK: nothing added (no themes, fonts or pictures of the player's); a shot that wants some calls withMyLook().
+    File(ctx.filesDir, "look").deleteRecursively()
+    com.pokedaisy.app.companion.ui.theme.CustomLook.let { look ->
+        look.dir = okio.Path.Companion.run { File(ctx.filesDir, "look").toOkioPath() }
+        look.load()
+        look.setBackground(false, com.pokedaisy.app.companion.ui.theme.LookBackground.DEFAULT)
+        look.setBackground(true, com.pokedaisy.app.companion.ui.theme.LookBackground.DEFAULT)
+        look.changeSideBars(com.pokedaisy.app.companion.ui.theme.SideBars.DEFAULT)
+        look.changeTabIcons(false)
+        look.changeTabBar(com.pokedaisy.app.companion.ui.theme.TabBarPlace.BOTTOM, false)
+        look.changeMenuBar(com.pokedaisy.app.companion.ui.theme.MenuBarPlace.AUTO, com.pokedaisy.app.companion.ui.theme.MenuBarSize.AUTO)
+        look.previewApp = null; look.previewCompanion = null; look.previewBars = null
+        previewBoxMove = false
+        previewCenterHere = false
+    }
+    if (com.pokedaisy.app.companion.ui.theme.AppFonts.setting == com.pokedaisy.app.companion.ui.theme.AppFont.CUSTOM) {
+        com.pokedaisy.app.companion.ui.theme.AppFonts.set(com.pokedaisy.app.companion.ui.theme.AppFont.DEFAULT)
+    }
     // The default theme (PokéDaisy, or -Ptheme's); a shot that wants another sets it in its make().
     wearPreviewTheme(previewTheme)
     // No limited-time theme's popup over the library shots: only the shots that want one.
@@ -1201,6 +1799,73 @@ fun activity(expandIntro: Boolean = false, start: Boolean = false, battleStyleIn
         if (start) a.onStart()
     }
     androidx.activity.compose.Captured.content!!
+}
+
+// ---- CLOUD SYNC: an in-memory cloud (FakeCloud), never the network ---------------------------------------------------
+
+/** CLOUD SYNC over a fake cloud; [settingsFrom]: another device sent its settings there (USE CLOUD SETTINGS). */
+internal fun cloudSettings(signedIn: Boolean, firstSyncDone: Boolean = true, settingsFrom: String? = null, friends: Boolean = false): SettingsActivity {
+    val ctx = android.content.Context()
+    val cloud = com.pokedaisy.app.cloud.FakeCloud.preview()
+    if (friends) previewFriends(cloud)
+    settingsFrom?.let { cloud.device(it).putSettings("{\"format\":\"pokedaisy-settings\"}", "1.7.0") }
+    if (signedIn) com.pokedaisy.app.cloud.Cloud.usePreview(ctx, cloud.device("AYN Thor", "thor"), firstSyncDone)
+    else com.pokedaisy.app.cloud.Cloud.usePreviewSignedOut(ctx)
+    return SettingsActivity()
+}
+
+/** Made-up friends (invented creatures' names, never real ones), their shown games and a trade each way. */
+private fun previewFriends(cloud: com.pokedaisy.app.cloud.FakeCloud) {
+    val now = System.currentTimeMillis()
+    fun mon(species: Int, name: String, level: Int) = com.pokedaisy.app.cloud.TradeMon(species, species, level, name, null, false, false, listOf(10, 10))
+    val misty = com.pokedaisy.app.cloud.CloudFriend("misty", "Misty", now - 20 * 86_400_000L)
+    val brock = com.pokedaisy.app.cloud.CloudFriend("brock", "Brock", now - 3 * 86_400_000L)
+    cloud.friendName = "Lidor"
+    cloud.friends += listOf(brock, misty)
+    cloud.friendGames["misty"] = listOf(com.pokedaisy.app.cloud.SharedGame("x", "Pokémon FireRed", "gba", "MISTY", 1234, 5, 88,
+        listOf(mon(1, "EMBERPUP", 23), mon(2, "TIDEFIN", 25)), now - 600_000))
+    val game = com.pokedaisy.app.cloud.TradeGame("e".repeat(40), "Pokémon Emerald", "E", false, true, true)
+    cloud.trades += com.pokedaisy.app.cloud.CloudTrade("t1", "misty", cloud.uid, "Misty", "Lidor", "offered",
+        com.pokedaisy.app.cloud.TradeSideInfo(null, mon(1, "EMBERPUP", 23), game), null, now - 3_600_000)
+    cloud.trades += com.pokedaisy.app.cloud.CloudTrade("t2", cloud.uid, "brock", "Lidor", "Brock", "accepted",
+        com.pokedaisy.app.cloud.TradeSideInfo(null, mon(3, "STONEBUG", 30), game),
+        com.pokedaisy.app.cloud.TradeSideInfo(null, mon(4, "BREEZEL", 18), game), now - 7_200_000)
+}
+
+private fun androidx.compose.ui.test.SkikoComposeUiTest.openCloud() {
+    onNodeWithText(com.pokedaisy.app.companion.i18n.tr("CLOUD SYNC")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+    com.pokedaisy.app.cloud.Cloud.settle()
+    waitForIdle()
+}
+
+/** CLOUD SYNC > FRIENDS: the group's title and its row share the word; the row is the second. */
+private fun androidx.compose.ui.test.SkikoComposeUiTest.friendsRow() {
+    onAllNodesWithText(com.pokedaisy.app.companion.i18n.tr("FRIENDS"))[1].performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+    repeat(3) { com.pokedaisy.app.cloud.Cloud.settle(); waitForIdle() }
+}
+
+private fun androidx.compose.ui.test.SkikoComposeUiTest.cloudRow(label: String) {
+    onNodeWithText(com.pokedaisy.app.companion.i18n.tr(label)).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+    com.pokedaisy.app.cloud.Cloud.settle()
+    waitForIdle()
+    com.pokedaisy.app.cloud.Cloud.settle()
+    waitForIdle()
+}
+
+@Composable
+private fun cloudConflictShot() {
+    val m = com.pokedaisy.app.companion.ui.rememberGbaTextMetrics()
+    val now = System.currentTimeMillis()
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF2B3A55))) {
+        com.pokedaisy.app.cloud.CloudConflictWindow(
+            "FireRed",
+            com.pokedaisy.app.cloud.SaveSummary("RED", 1, playMinutes = 1260, badges = 5, dexCaught = 64, saveCounter = 210),
+            com.pokedaisy.app.cloud.CloudHead("1".repeat(40), 7, "v7", com.pokedaisy.app.cloud.VersionKind.SAVE, "a", 131072, "gba", "FireRed",
+                "phone", "Pixel 8", now - 3 * 3_600_000, "t",
+                com.pokedaisy.app.cloud.SaveSummary("RED", 1, playMinutes = 1335, badges = 6, dexCaught = 71, saveCounter = 224)),
+            first = false, m = m, onLocal = {}, onCloud = {}, onLater = {},
+        )
+    }
 }
 
 /** ScreenScraper turned on (FeatureFlags.screenScraper), as a build with `-Ppokedaisy.screenScraper=true` would have it. */
@@ -1285,7 +1950,8 @@ private fun coopSteps(): Map<String, com.pokedaisy.app.companion.coop.CoopPairin
 
 /** The launcher (a second screen, Settings > DUAL-SCREEN LAUNCHER on): [swapped] = the list on the
  * second screen; [media] = stand-in ScreenScraper media for two games; [signedIn] = an account. */
-fun launcher(swapped: Boolean = false, media: Boolean = true, signedIn: Boolean = true, second: Boolean = false, grid: Boolean = false): () -> (@Composable () -> Unit) {
+fun launcher(swapped: Boolean = false, media: Boolean = true, signedIn: Boolean = true, second: Boolean = false, grid: Boolean = false,
+             save: Boolean = false): () -> (@Composable () -> Unit) {
     val main = activity(start = true) {
         val ctx = android.content.Context()
         val prefs = Prefs(ctx)
@@ -1295,10 +1961,23 @@ fun launcher(swapped: Boolean = false, media: Boolean = true, signedIn: Boolean 
         if (signedIn) { prefs.screenScraperUser = "preview"; prefs.screenScraperPassword = "x" }
         if (media) fakeMedia(ctx)
         // Media or an account only mean something with ScreenScraper on; without either, the launcher players get now.
-        if (media || signedIn) withScreenScraper { LibraryActivity() }.apply { launcherVideo = null }
-        else LibraryActivity().apply { launcherVideo = null }
+        (if (media || signedIn) withScreenScraper { LibraryActivity() } else LibraryActivity()).apply {
+            launcherVideo = null
+            if (save) launcherGlance = { fakeGlance() }
+        }
     }
     return if (!second) main else ({ main(); com.pokedaisy.app.CapturedSecond.content!! })
+}
+
+/** A stand-in save card (the launcher's SaveGlance): a made-up trainer and the docs' invented creatures, never a real game's. */
+fun fakeGlance(): com.pokedaisy.app.SaveGlance {
+    fun icon(species: Int) = creatureIcon(species)?.let { File(it) }?.takeIf { it.isFile }
+        ?.let { com.pokedaisy.app.companion.ui.decodeImage(it.readBytes()) }
+    return com.pokedaisy.app.SaveGlance(
+        trainer = "DAISY", trainerId = 4821, playTime = "23:47", money = 48_210, badges = 5 to 8, dexCaught = 87,
+        party = listOf(4 to 36, 25 to 33, 7 to 34, 1 to 31, 133 to 29, 16 to 30).map { (s, lv) -> com.pokedaisy.app.GlanceMon(icon(s), lv, false) },
+        tools = listOf(com.pokedaisy.app.SaveTool.EDITOR, com.pokedaisy.app.SaveTool.TRADE, com.pokedaisy.app.SaveTool.COLLECTION, com.pokedaisy.app.SaveTool.PAL_PARK),
+    )
 }
 
 /**
@@ -1358,6 +2037,15 @@ fun fakeMedia(ctx: android.content.Context) {
             g.color = java.awt.Color(0x20, 0x20, 0x40); g.drawString("PREVIEW", 112, 148)
             g.color = java.awt.Color(0xF8, 0xD0, 0x30); g.drawString("PREVIEW", 104, 140)
         }
+        // A GBA cartridge's picture, see-through round it (ScreenScraper's support-2D): CARTRIDGES' own one.
+        png(File(dir, "cart.img"), 520, 320) { g ->
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+            g.color = java.awt.Color(0x50, 0x50, 0x5C); g.fillRoundRect(4, 4, 512, 312, 40, 40)
+            g.color = tint; g.fillRoundRect(50, 70, 420, 210, 24, 24)
+            g.color = java.awt.Color.WHITE
+            g.font = java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 56)
+            g.drawString("CART", 175, 195)
+        }
         File(dir, "info.json").writeText(
             org.json.JSONObject()
                 .put("id", "1").put("found", true).put("checkedAt", 1L)
@@ -1372,6 +2060,44 @@ fun fakeMedia(ctx: android.content.Context) {
                 .toString(),
         )
     }
+}
+
+/**
+ * Stand-in covers for the preview library's games in the shapes real ones come in (a tall box, a wide one, a square
+ * cart label): drawn shapes with BOX ART on them, never a game's real art. The immersive views crop them to their
+ * frames; a cover that isn't square once ran over its frame.
+ */
+fun fakeCovers(ctx: android.content.Context, frontSize: Pair<Int, Int> = 320 to 480) {
+    val dir = File(com.pokedaisy.app.AppStorage.root(ctx), "covers").apply { mkdirs() }
+    listOf(
+        Triple("Pokemon - Emerald Version (USA, Europe).gba", java.awt.Color(0x30, 0x90, 0x60), frontSize),
+        Triple("Pokemon Unbound (v2.1.1.1).gba", java.awt.Color(0x60, 0x40, 0xB0), 640 to 360),
+        Triple("firered-hack.gba", java.awt.Color(0xD8, 0x50, 0x30), 400 to 400),
+        Triple("1636 - Pokemon Radical Red.gba", java.awt.Color(0xB0, 0x20, 0x30), 300 to 500),
+        Triple("Pokemon Gaia (v3.2).gba", java.awt.Color(0x30, 0x70, 0xC0), 600 to 300),
+    ).forEach { (rom, tint, size) ->
+        val (w, h) = size
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.paint = java.awt.GradientPaint(0f, 0f, tint.brighter(), w.toFloat(), h.toFloat(), tint.darker().darker())
+        g.fillRect(0, 0, w, h)
+        // A frame at the picture's own edges: cut off by the view's crop, it shows where the crop went.
+        g.color = java.awt.Color.YELLOW
+        g.stroke = java.awt.BasicStroke(10f)
+        g.drawRect(5, 5, w - 10, h - 10)
+        g.color = java.awt.Color(255, 255, 255, 200)
+        val r = minOf(w, h) / 2
+        g.fillOval((w - r) / 2, (h - r) / 2, r, r)
+        g.color = java.awt.Color.WHITE
+        g.font = java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, minOf(w, h) / 9)
+        g.drawString("BOX ART", w / 10, h / 6)
+        g.dispose()
+        javax.imageio.ImageIO.write(img, "png", File(dir, "$rom.png"))
+    }
+    // The game in front (Emerald) with ScreenScraper's stand-in media too: its wheel logo makes SPOTLIGHT's title its tallest.
+    val media = File(ctx.filesDir, "media")
+    File(media, "firered-hack.gba").takeIf { it.isDirectory }
+        ?.copyRecursively(File(media, "Pokemon - Emerald Version (USA, Europe).gba"), overwrite = true)
 }
 
 /** Presses [code] (a KeyEvent.KEYCODE_*) on the activity the shot made. */
@@ -1438,36 +2164,83 @@ fun wearing(game: GameKind, content: () -> (@Composable () -> Unit)): () -> (@Co
 }
 
 /** The game's home town, which its own region map shows (Emerald has no Pallet Town rect). */
-/** Where the AREA map shots stand ([areaMapSpot]): a map, a square on it, a floor chip to tap. */
-class AreaSpot(val group: Int, val num: Int, val x: Int, val y: Int, val otherFloor: String)
+/** Where the AREA map shots stand ([areaMapSpot]): a map, a square on it, a floor chip to tap ("" = a one-floor map, no
+ * floor shot). */
+class AreaSpot(val group: Int, val num: Int, val x: Int, val y: Int, val otherFloor: String, val name: String = "MT.MOON")
+
+/** The CRC32 of the -Prom ROM, read once (only call it when -Prom is set). */
+private val romCrc: Long by lazy { java.util.zip.CRC32().apply { update(File(System.getProperty("rom")).readBytes()) }.value }
 
 /** The AREA map shots' spot for [game], with -Prom; null otherwise. */
 fun areaMapSpot(game: GameKind): AreaSpot? {
     if (System.getProperty("rom").isNullOrBlank()) return null
+    // Monomyth 1.2 (CRC 0xc17b3cf0) is built on Emerald's engine, so it may load as either game: pick its spot by the ROM,
+    // so retail Emerald keeps its own. Map 0.17, with three item balls close by.
+    if ((game == GameKind.EMERALD || game == GameKind.MONOMYTH) && romCrc == 0xc17b3cf0L) return AreaSpot(0, 17, 15, 38, "")
     return when (game) {
         GameKind.FIRERED -> AreaSpot(1, 2, 34, 35, "3")
         GameKind.EMERALD -> AreaSpot(24, 8, 16, 13, "3")
         GameKind.UNBOUND -> AreaSpot(53, 2, 40, 30, "3F")
+        GameKind.YELLOW, GameKind.RED, GameKind.BLUE -> AreaSpot(0, 0x3B, 17, 22, "B1F")   // Mt. Moon 1F
+        else -> null
+    }
+}
+
+/** A Game Boy town's AREA map shots' spot (-Prom): Viridian City, Violet City. */
+fun outdoorAreaSpot(game: GameKind): AreaSpot? {
+    if (System.getProperty("rom").isNullOrBlank()) return null
+    return when (game) {
+        GameKind.YELLOW, GameKind.RED, GameKind.BLUE -> AreaSpot(0, 0x01, 21, 28, "", "VIRIDIAN CITY")
+        GameKind.CRYSTAL, GameKind.GOLD, GameKind.SILVER -> AreaSpot(10, 5, 20, 18, "", "VIOLET CITY")
         else -> null
     }
 }
 
 /** The snapshot for an AREA map shot: [spot]'s map, read from -Prom by its CRC's row (areas and pictures loaded first, as
  * a player who walked in would have them), the AREA map chosen. */
-fun areaSnapshot(spot: AreaSpot): SnapshotView {
+fun areaSnapshot(spot: AreaSpot, pickArea: Boolean = false): SnapshotView {
     val bytes = File(System.getProperty("rom")).readBytes()
     PokedexSource.reader = RomFile(bytes)
     PokedexSource.romChanged()
-    com.pokedaisy.app.companion.data.activeAreaMapCrc = java.util.zip.CRC32().apply { update(bytes) }.value
+    val gen1 = activeGame == GameKind.YELLOW || activeGame == GameKind.RED || activeGame == GameKind.BLUE ||
+        activeGame == GameKind.CRYSTAL || activeGame == GameKind.GOLD || activeGame == GameKind.SILVER
+    if (gen1) com.pokedaisy.app.companion.data.Gen1Dex.rom = bytes
+    com.pokedaisy.app.companion.data.AreaMaps.romChanged()
+    com.pokedaisy.app.companion.data.activeAreaMapCrc = romCrc
     val id = com.pokedaisy.app.companion.data.AreaMap.MapId(spot.group, spot.num)
     val area = com.pokedaisy.app.companion.data.AreaMaps.area(id)
     area?.floors?.forEach { com.pokedaisy.app.companion.data.AreaMaps.image(it.id) }
-    com.pokedaisy.app.companion.ui.AreaMapChoice.reset()
+    com.pokedaisy.app.companion.ui.AreaMapChoice.reset(); com.pokedaisy.app.companion.ui.AreaMapChoice.loadZoom(null)
+    if (pickArea && area != null) com.pokedaisy.app.companion.ui.AreaMapChoice.showArea(area)
+    if (gen1) return snapshot().copy(mapGroup = spot.group, mapNum = spot.num, x = spot.x, y = spot.y, location = snapshot().location.copy(mapSecName = spot.name))
     val sec = area?.mapsec ?: homeMapsec(activeGame)
     return snapshot().copy(
         mapGroup = spot.group, mapNum = spot.num, x = spot.x, y = spot.y, mapType = 4,
         location = lookupLocation(sec), regionMapSectionId = sec,
     )
+}
+
+/** FLY on the MAP: [towns] are its destinations; a flight does nothing. */
+class PreviewFly(private val towns: List<Int>, private val all: List<Int> = towns) : com.pokedaisy.app.companion.FlyAction {
+    override fun canFly() = true
+    override fun towns(done: (List<Int>) -> Unit) = done(all)
+    override fun targets(done: (com.pokedaisy.app.companion.data.FlyTargets) -> Unit) =
+        done(com.pokedaisy.app.companion.data.FlyTargets(com.pokedaisy.app.companion.data.FlyResult.OK, towns, flyerSlot = 0))
+    override fun fly(mapsec: Int, targets: com.pokedaisy.app.companion.data.FlyTargets, done: (com.pokedaisy.app.companion.data.FlyResult) -> Unit) {}
+}
+
+/** The game's towns, FLY's destinations in the map shots: Hoenn's 16, Kanto's 11. */
+fun flyTowns(game: GameKind) = if (game == GameKind.EMERALD) (0x00..0x0F).toList() else (0x58..0x62).toList()
+
+/** A party whose first knows FLY, for the MAP's FLY buttons; with -Prom, its map table read too (a card's AREA MAP). */
+fun snapshotWithFlyer(): SnapshotView = snapshot().let { s ->
+    System.getProperty("rom")?.takeIf { it.isNotBlank() }?.let { rom ->
+        PokedexSource.reader = RomFile(File(rom).readBytes())
+        PokedexSource.romChanged()
+        com.pokedaisy.app.companion.data.AreaMaps.romChanged()
+        com.pokedaisy.app.companion.data.activeAreaMapCrc = romCrc
+    }
+    s.copy(party = s.party.mapIndexed { i, m -> if (i == 0) m.copy(moves = m.moves.take(3) + MoveView("Fly", "Flying", 15, 90, id = 19)) else m })
 }
 
 fun homeMapsec(game: GameKind) = when (game) {
@@ -1483,9 +2256,27 @@ fun ndsFirstMon(game: GameKind) = when (game) {
     else -> "BULBASAUR"
 }
 
+/** Mystery Dungeon's real snapshot: a `pmd_red*` fixture read the way the app reads it. */
+fun pmdSnapshot(fixture: String): SnapshotView {
+    val dir = File(ramFixtures, fixture)
+    val t = if (activeGame != GameKind.PMD_RED) {
+        // Explorers of Sky / Time / Darkness: the DS's main RAM, like ndsSnapshot.
+        val main = File(dir, "mainram.bin").readBytes()
+        val reader = object : com.pokedaisy.app.companion.data.MemoryReader {
+            override fun readCoreMemory(addr: Long, size: Int): ByteArray {
+                val o = (addr - 0x02000000L).toInt()
+                return if (o < 0 || o + size > main.size) ByteArray(size) else main.copyOfRange(o, o + size)
+            }
+        }
+        if (activeGame == GameKind.PMD_SKY) com.pokedaisy.app.companion.data.readPmdSkyTelemetry(reader)
+        else com.pokedaisy.app.companion.data.readPmdTdTelemetry(reader)
+    } else com.pokedaisy.app.companion.data.readPmdRedTelemetry(RamFixture(dir))
+    return com.pokedaisy.app.companion.data.buildSnapshotView(t).copy(connected = true, game = activeGame)
+}
+
 /** A DS game's real snapshot (-PndsFixture): the fixture's main RAM read the way the app reads it. */
 fun ndsSnapshot(): SnapshotView {
-    val main = File("../../test/resources/fixtures/${System.getProperty("ndsFixture")}/mainram.bin").readBytes()
+    val main = ramFixtures.resolve("${System.getProperty("ndsFixture")}/mainram.bin").readBytes()
     val reader = object : com.pokedaisy.app.companion.data.MemoryReader {
         override fun readCoreMemory(addr: Long, size: Int): ByteArray {
             val o = (addr - 0x02000000L).toInt()
@@ -1496,6 +2287,47 @@ fun ndsSnapshot(): SnapshotView {
     val telemetry = com.pokedaisy.app.companion.data.gen5ConfigFor(activeGame)?.let { com.pokedaisy.app.companion.data.readGen5Telemetry(reader, it) }
         ?: com.pokedaisy.app.companion.data.readGen4Telemetry(reader, com.pokedaisy.app.companion.data.gen4ConfigFor(activeGame) ?: error("not a DS game: $activeGame"))
     return com.pokedaisy.app.companion.data.buildSnapshotView(telemetry).copy(connected = true, game = activeGame)
+}
+
+/** Battle Revolution's battle (-PpbrFixture): a cut `pbr_battle*` fixture (regions.txt) read by PbrReader, as the Wii
+ * activity reads the running game. */
+fun pbrSnapshot(name: String): SnapshotView {
+    val dir = ramFixtures.resolve(name)
+    val pieces = File(dir, "regions.txt").readLines().filter { it.isNotBlank() }.map { line ->
+        val (addr, _, file) = line.trim().split(Regex("\\s+"))
+        addr.removePrefix("0x").toLong(16) to File(dir, file).readBytes()
+    }
+    val reader = object : com.pokedaisy.app.companion.data.MemoryReader {
+        override fun readCoreMemory(addr: Long, size: Int): ByteArray {
+            for ((base, data) in pieces) if (addr >= base && addr + size <= base + data.size) {
+                val at = (addr - base).toInt()
+                return data.copyOfRange(at, at + size)
+            }
+            return ByteArray(size)
+        }
+    }
+    val t = com.pokedaisy.app.companion.data.PbrReader.read(reader)
+    return com.pokedaisy.app.companion.data.buildSnapshotView(t).copy(connected = true, game = GameKind.PLATINUM)
+}
+
+/** [FakeBattleInput] with the game's cursor on [cursor]. */
+class PbrPreviewInput(private val cursor: Int) : BattleInput {
+    override val busy = false
+    override val menuCursor get() = cursor
+    override val canSwitch get() = true
+    override fun selectAction(actionIndex: Int) {}
+    override fun selectMove(moveIndex: Int) {}
+    override fun back() {}
+}
+
+/** Battle Revolution's companion: what the Wii activity shows (no SETTINGS), on [tab]. */
+fun pbrCompanion(tab: String, fixture: String, cursor: Int = 0): () -> (@Composable () -> Unit) = {
+    val sv = pbrSnapshot(fixture)
+    val back = com.pokedaisy.app.companion.ui.CompanionBack().also { previewBack = it }
+    val content: @Composable () -> Unit = {
+        CompanionScreen(sv, battleInput = PbrPreviewInput(cursor), initialTab = tab, back = back)
+    }
+    content
 }
 
 fun main(args: Array<String>) {
@@ -1515,6 +2347,23 @@ fun main(args: Array<String>) {
             com.pokedaisy.app.companion.data.originHeartGold = true
             com.pokedaisy.app.companion.data.OriginHeartGold.data = com.pokedaisy.app.companion.data.NdsArt.readOrigin(File(path).toOkioPath())
         }
+        // Boundless Black 2 (it runs as BLACK2): its tables, Town Map places and DEX mapping from the cart.
+        if (com.pokedaisy.app.companion.data.BoundlessBlack2.matches(File(path).toOkioPath())) {
+            com.pokedaisy.app.companion.data.boundlessBlack2 = true
+            com.pokedaisy.app.companion.data.BoundlessBlack2.data = com.pokedaisy.app.companion.data.NdsArt.readBoundless(File(path).toOkioPath())
+        }
+    }
+    // Mystery Dungeon's portraits from -Prom (PmdArt: only a Red Rescue Team cart has them).
+    System.getProperty("rom").orEmpty().takeIf { it.isNotBlank() }?.let { path ->
+        val dir = RomArt.dir(android.content.Context().filesDir.toOkioPath())
+        val n = if (path.endsWith(".nds", ignoreCase = true)) com.pokedaisy.app.companion.data.PmdArt.extractSkyTo(File(path).toOkioPath(), dir).size
+            else com.pokedaisy.app.companion.data.PmdArt.extractTo(File(path).readBytes(), dir).size
+        if (n > 0) println("pmd art: $n portraits from ${File(path).name}")
+        // ...and its item descriptions (the cart's own words, cached beside them).
+        val pmdGame = System.getProperty("game").orEmpty()
+        if (pmdGame.startsWith("PMD_")) com.pokedaisy.app.companion.data.PmdArt.loadItemText(
+            dir, File(path).toOkioPath(), redRom = if (pmdGame == "PMD_RED") File(path).readBytes() else null,
+        )
     }
     // A FireRed-engine hack's own region map (Unbound, Odyssey, ...) from -Prom.
     System.getProperty("rom").orEmpty().takeIf { it.isNotBlank() }?.let { path ->
@@ -1525,6 +2374,16 @@ fun main(args: Array<String>) {
     val only = args.getOrElse(1) { "" }.split(",").filter { it.isNotBlank() }
     val game = GameKind.valueOf(System.getProperty("game") ?: "FIRERED")
     activeGame = game
+    // Gold / Silver: the English carts' reader, as the Poller sets it (their GUIDE goes by it).
+    if (game == GameKind.GOLD) com.pokedaisy.app.companion.data.activeGen2 = com.pokedaisy.app.companion.data.GEN2_GOLD
+    if (game == GameKind.SILVER) com.pokedaisy.app.companion.data.activeGen2 = com.pokedaisy.app.companion.data.GEN2_SILVER
+    // -PgameLook=GAME / THEME: a game up with LOOK > IN GAME on GAME COLORS / MY THEME (the 3DS games' skins and party).
+    System.getProperty("gameLook").orEmpty().takeIf { it.isNotBlank() }?.let {
+        com.pokedaisy.app.companion.ui.OptionColors.inGame = true
+        com.pokedaisy.app.companion.ui.CompanionSkins.enabled = it == "GAME"
+    }
+    // A 3DS game's HOME MAP card: a Town Map spot as the 3DS session gives one (no cart art here: its blue and the dot).
+    if (game.isN3ds) com.pokedaisy.app.companion.ui.XyMapNow.spot = com.pokedaisy.app.companion.ui.XyMapSpot("missing.png", null, 320, 210, 212f, 145f, 15f, 8f)
     // -PgameText=EMERALD_LEGACY: Emerald Legacy runs as EMERALD under its own text key (its names, config, fixture).
     System.getProperty("gameText").orEmpty().takeIf { it.isNotBlank() }?.let { com.pokedaisy.app.companion.data.romGameCode = it }
     // -Plang=FR: the app's text in another language (saved like the LANGUAGE setting, which the activities re-apply).
@@ -1532,8 +2391,22 @@ fun main(args: Array<String>) {
         runCatching { com.pokedaisy.app.Prefs(android.content.Context()).appLanguage = code }
         com.pokedaisy.app.companion.i18n.L10n.apply(code, null)
     }
+    // The shots scroll to SETTINGS rows off screen, which a lazy list hasn't composed (SettingsLook.lazyHome).
+    com.pokedaisy.app.companion.ui.SettingsLook.lazyHome = false
     // -Pdark=true: DARK MODE on for every shot.
     if (System.getProperty("dark") == "true") com.pokedaisy.app.companion.ui.theme.DarkMode.override = true
+    // -Pview=MODERN: VIEW MODERN for every shot, its font with it (unless -Pfont names another).
+    System.getProperty("view").orEmpty().takeIf { it.isNotBlank() }?.let {
+        val view = com.pokedaisy.app.companion.ui.theme.AppView.valueOf(it)
+        com.pokedaisy.app.companion.ui.theme.AppViews.override = view
+        if (view == com.pokedaisy.app.companion.ui.theme.AppView.MODERN) {
+            com.pokedaisy.app.companion.ui.theme.AppFonts.override = com.pokedaisy.app.companion.ui.theme.AppFont.MODERN
+        }
+    }
+    // -PfontSize=LARGE: that FONT SIZE for every shot.
+    System.getProperty("fontSize").orEmpty().takeIf { it.isNotBlank() }?.let {
+        com.pokedaisy.app.companion.ui.theme.AppFonts.sizeOverride = com.pokedaisy.app.companion.ui.theme.AppFontSize.valueOf(it)
+    }
     // -Pfont=SMOOTH: that FONT for every shot.
     System.getProperty("font").orEmpty().takeIf { it.isNotBlank() }?.let {
         com.pokedaisy.app.companion.ui.theme.AppFonts.override = com.pokedaisy.app.companion.ui.theme.AppFont.valueOf(it)
@@ -1610,6 +2483,11 @@ fun main(args: Array<String>) {
         // With a battle fixture (-PndsFixture=black_battle, platinum_battle): the companion opens on the battle, as in game.
         Shot("$g-real-battle", bw, bh, bd, companion("PARTY", snap = ::ndsSnapshot)),
         Shot("$g-real-battle-info", bw, bh, bd, companion("PARTY", snap = ::ndsSnapshot)) { onNodeWithText("INFO").performClick() },
+        // BATTLE FOCUS on the same battle (-PndsFixture=heartgold_double: a double follows the turn), then turned to the foe.
+        Shot("$g-real-battle-focus", bw, bh, bd, companion("PARTY", battleFocus = true, snap = ::ndsSnapshot)),
+        Shot("$g-real-battle-focus-foe", bw, bh, bd, companion("PARTY", battleFocus = true, snap = ::ndsSnapshot)) {
+            onNodeWithContentDescription("Show the foe").performSemanticsAction(SemanticsActions.OnClick)
+        },
         Shot("$g-real-battle-suggestions", bw, bh, bd, companion("PARTY", snap = ::ndsSnapshot)) {
             onNodeWithText("SUGGESTIONS").performClick()
         },
@@ -1642,12 +2520,143 @@ fun main(args: Array<String>) {
             onAllNodesWithText("STUCK?", ignoreCase = true).onFirst().performClick()
         },
     ) else emptyList()
-    val all = real + listOf(
+    // Mystery Dungeon (-Pgame=PMD_RED, -Prom=<the US Red cart> for the portraits): its TEAM / DUNGEON / toolbox over the
+    // two real fixtures (the team base, and Tiny Woods B2F), in its own look.
+    val pmdShots = if (game.isPmd) {
+        com.pokedaisy.app.companion.ui.OptionColors.inGame = true
+        // Red's fixtures, or Sky's (-Pgame=PMD_SKY; -Prom=<the US Sky cart> for its portraits).
+        // Time's (-Pgame=PMD_TIME) and Darkness' (-Pgame=PMD_DARKNESS: its town only, no floor fixture of its own).
+        val (town, floor, p) = when (game) {
+            GameKind.PMD_SKY -> Triple("pmd_sky", "pmd_sky_dungeon", "pmd-sky")
+            GameKind.PMD_TIME -> Triple("pmd_time", "pmd_time_dungeon", "pmd-time")
+            GameKind.PMD_DARKNESS -> Triple("pmd_darkness", "pmd_darkness", "pmd-darkness")
+            else -> Triple("pmd_red", "pmd_red_dungeon", "pmd")
+        }
+        listOfNotNull(
+            Shot("$p-team-town", bw, bh, bd, companion("PARTY", snap = { pmdSnapshot(town) })),
+            Shot("$p-team-dungeon", bw, bh, bd, companion("PARTY", snap = { pmdSnapshot(floor) })),
+            Shot("$p-dungeon", bw, bh, bd, companion("DUNGEON", snap = { pmdSnapshot(floor) })),
+            Shot("$p-dungeon-town", bw, bh, bd, companion("DUNGEON", snap = { pmdSnapshot(town) })),
+            Shot("$p-jobs", bw, bh, bd, companion("JOBS", snap = { pmdSnapshot(town) })),
+            Shot("$p-items", bw, bh, bd, companion("ITEMS", snap = { pmdSnapshot(town) })),
+            if (game == GameKind.PMD_RED) Shot("$p-items-desc", bw, bh, bd, companion("ITEMS", snap = { pmdSnapshot(town) })) {
+                onNodeWithText("Oran Berry", substring = true).performClick()
+            } else null,
+            Shot("$p-settings", bw, bh, bd, companion("SETTINGS", snap = { pmdSnapshot(town) })),
+            Shot("$p-states", bw, bh, bd, companion("STATES", snap = { pmdSnapshot(town) })),
+        )
+    } else emptyList()
+    // Battle Revolution (-PpbrFixture=true, -Pgame=PLATINUM): runs as Platinum with its own look.
+    val pbr = if (System.getProperty("pbrFixture").orEmpty().isNotBlank()) {
+        com.pokedaisy.app.companion.data.battleRevolution = true
+        // A game is up (WiiGameActivity's onResume): its skin applies.
+        com.pokedaisy.app.companion.ui.OptionColors.inGame = true
+        // -PpbrFiles: the faces from the disc's archives, as the activity rebuilds them.
+        System.getProperty("pbrFiles").orEmpty().takeIf { it.isNotBlank() }?.let { path ->
+            val dir = RomArt.dir(android.content.Context().filesDir.toOkioPath())
+            val ok = com.pokedaisy.app.companion.data.PbrArt.extract(
+                File(path, com.pokedaisy.app.companion.data.PbrArt.FACE_ARCHIVE).readBytes(),
+                File(path, com.pokedaisy.app.companion.data.PbrArt.TABLE_ARCHIVE).readBytes(), dir,
+            )
+            println("pbr faces: $ok")
+        }
+        listOf(
+            Shot("pbr-battle", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle_asleep")),
+            Shot("pbr-battle-moves", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle", cursor = 1)),
+            Shot("pbr-battle-fight", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle_asleep")) { onNodeWithContentDescription("FIGHT").performClick() },
+            Shot("pbr-battle-info", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle_asleep")) { onNodeWithContentDescription("INFO").performClick() },
+            Shot("pbr-battle-suggestions", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle_asleep")) { onNodeWithContentDescription("SUGGESTIONS").performClick() },
+            Shot("pbr-battle-switch", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle_switch", cursor = 2)),
+            // POKéMON: the companion's cards, BEST / OUT tagged; and over the game's own party screen (selection 9).
+            Shot("pbr-battle-pick", bw, bh, bd, pbrCompanion("BATTLE", "pbr_battle_switch")) { onNodeWithContentDescription("POKéMON").performClick() },
+            Shot("pbr-battle-party-open", bw, bh, bd, {
+                val sv = pbrSnapshot("pbr_battle_switch").let { it.copy(battleInputState = com.pokedaisy.app.companion.data.BATTLE_INPUT_PARTY_OPEN) }
+                val back = com.pokedaisy.app.companion.ui.CompanionBack().also { previewBack = it }
+                val content: @Composable () -> Unit = { CompanionScreen(sv, battleInput = PbrPreviewInput(-1), initialTab = "BATTLE", back = back) }
+                content
+            }),
+            Shot("pbr-party", bw, bh, bd, pbrCompanion("PARTY", "pbr_battle_switch")) { onNodeWithText("PARTY").performClick() },
+            Shot("pbr-party-summary", bw, bh, bd, pbrCompanion("PARTY", "pbr_battle_switch")) {
+                onNodeWithText("PARTY").performClick()
+                onNodeWithContentDescription("PIDGEOT").performClick()
+            },
+        )
+    } else emptyList()
+    val all = pmdShots + pbr + real + listOf(
+        // HOME (docs/plans/companion-home.md): the cards and shortcuts at this size; -PcompanionW/H/Density for the others.
+        Shot("$g-home", bw, bh, bd, companion("HOME")),
+        // HOME over the real save (the <game>_vanilla fixture; -Prom for its map and art).
+        Shot("$g-home-real", bw, bh, bd, companion("HOME", snap = ::realSnapshot)),
+        // SETTINGS > HOME TAB, and a card's pick-list.
+        Shot("$g-home-settings", bw, bh, bd, companion("SETTINGS", settingsRow = "HOME TAB")) {
+            onAllNodesWithText("HOME TAB", ignoreCase = true).onFirst().performClick()
+        },
+        Shot("$g-home-settings-card", bw, bh, bd, companion("HOME")) {
+            onNodeWithTag("home-edit").performClick()
+            waitForIdle()
+            onAllNodesWithText("TRAINER", ignoreCase = true).onFirst().performClick()
+        },
+        // A shortcut's pick-list: the QUICK MENU's actions, then the tabs.
+        Shot("$g-home-settings-shortcut", bw, bh, bd, companion("HOME")) {
+            onNodeWithTag("home-edit").performClick()
+            waitForIdle()
+            onAllNodesWithText("SHORTCUT 2", ignoreCase = true).onFirst().performClick()
+        },
+        // Statuses, a held item, a fainted one, an Egg and empty places; FF tapped on, WILD ENCOUNTERS off.
+        Shot("$g-home-states", bw, bh, bd, companion("HOME", snap = ::homeStates)) {
+            onNodeWithTag("home-QUICK.FF").performClick()
+            onNodeWithTag("home-QUICK.WILD").performClick()
+        },
+        // EDIT opens SETTINGS > HOME TAB; BACK from it is HOME.
+        Shot("$g-home-edit", bw, bh, bd, companion("HOME")) { onNodeWithTag("home-edit").performClick() },
+        Shot("$g-home-edit-back", bw, bh, bd, companion("HOME")) {
+            onNodeWithTag("home-edit").performClick()
+            waitForIdle()
+            runOnIdle { previewBack.back() }
+        },
         Shot("$g-party", bw, bh, bd, companion("PARTY")),
+        // MY LOOK's picture behind the companion (COMPANION BACKGROUND), in place of the game's backdrop.
+        Shot("$g-party-my-look", bw, bh, bd, run {
+            val c = companion("PARTY")
+            ({ com.pokedaisy.app.companion.ui.theme.CustomLook.previewCompanion = demoLookPicture(); c() })
+        }),
+        // TAB BAR > SHOW AS ICONS: the tabs as their icons (RETRO's pixel tiles; -Pview=MODERN for the glyphs).
+        Shot("$g-party-tab-icons", bw, bh, bd, companion("PARTY", tabIcons = true)),
+        // SHOW AS PLAIN ICONS: the same drawings in the tab's one colour.
+        Shot("$g-party-tab-icons-plain", bw, bh, bd, companion("PARTY", tabIcons = true, plainIcons = true)),
+        // TAB BAR > POSITION / SIZE: a rail down the left with icons, the top bar compact, a rail on the right with names.
+        Shot("$g-party-tabs-left", bw, bh, bd, companion("PARTY", tabIcons = true, tabPlace = com.pokedaisy.app.companion.ui.theme.TabBarPlace.LEFT)),
+        Shot("$g-party-tabs-top-compact", bw, bh, bd, companion("PARTY", tabPlace = com.pokedaisy.app.companion.ui.theme.TabBarPlace.TOP, tabCompact = true)),
+        Shot("$g-party-tabs-right", bw, bh, bd, companion("PARTY", tabPlace = com.pokedaisy.app.companion.ui.theme.TabBarPlace.RIGHT)),
         // BOXES: the PC's box screen (FireRed's art from -Prom / the decomp build), a summary, the box list, the next box.
         Shot("$g-boxes", bw, bh, bd, companion("BOXES", snap = ::boxesSnapshot)),
         Shot("$g-boxes-detail", bw, bh, bd, companion("BOXES", snap = ::boxesSnapshot, items = true)) {
             onAllNodesWithContentDescription(speciesName(4), ignoreCase = true).onFirst().performClick()
+        },
+        // MOVE (Gold / Silver / Crystal): the summary's button, its box pick, and the message after the move.
+        Shot("$g-boxes-detail-move", bw, bh, bd, run {
+            val c = companion("BOXES", snap = ::boxesSnapshot, items = true)
+            ({ previewBoxMove = true; c() })
+        }) {
+            onAllNodesWithContentDescription(speciesName(4), ignoreCase = true).onFirst().performClick()
+        },
+        Shot("$g-boxes-move-pick", bw, bh, bd, run {
+            val c = companion("BOXES", snap = ::boxesSnapshot, items = true)
+            ({ previewBoxMove = true; c() })
+        }) {
+            onAllNodesWithContentDescription(speciesName(4), ignoreCase = true).onFirst().performClick()
+            waitForIdle()
+            onAllNodesWithText("MOVE", ignoreCase = true).onFirst().performClick()
+        },
+        Shot("$g-boxes-moved", bw, bh, bd, run {
+            val c = companion("BOXES", snap = ::boxesSnapshot, items = true)
+            ({ previewBoxMove = true; c() })
+        }) {
+            onAllNodesWithContentDescription(speciesName(4), ignoreCase = true).onFirst().performClick()
+            waitForIdle()
+            onAllNodesWithText("MOVE", ignoreCase = true).onFirst().performClick()
+            waitForIdle()
+            onAllNodesWithText("BOX2", substring = true).onFirst().performClick()
         },
         // WITHDRAW with a full party: the summary's button opens SWAP's party pick; a pick plays the swap, then says so.
         Shot("$g-boxes-swap", bw, bh, bd, companion("BOXES", snap = ::fullPartyBoxesSnapshot, items = true)) {
@@ -1671,6 +2680,23 @@ fun main(args: Array<String>) {
         },
         // DEPOSIT: the party summary's button, its box pick, and the move into BOX2 with its message.
         Shot("$g-party-detail-deposit", bw, bh, bd, companion("PARTY", mon = 1, items = true, snap = ::boxesSnapshot)),
+        Shot("$g-party-storage-narrow", 600, 800, 1.5f, companion("PARTY", mon = 1, items = true, partyStorage = true,
+            snap = { boxesSnapshot().let { s -> s.copy(
+                pokedex = com.pokedaisy.app.companion.data.PokedexState(com.pokedaisy.app.companion.data.POKEDEX_EMERALD, emptySet(), emptySet(), true),
+                party = s.party.mapIndexed { i, m -> m.copy(personality = 0x1000L + i,
+                    stats = com.pokedaisy.app.companion.data.MonStats(List(6) { 1 }, List(6) { 0 }, 0, List(6) { 20 })) }) } })) {
+            for (label in listOf("STATS", "LEARN", "SWITCH", "CENTER", "DEPOSIT")) {
+                onAllNodesWithText(label, ignoreCase = true).onFirst().assertIsDisplayed()
+            }
+        },
+        // STATS: NATURE / ABILITY, the ability's own text under them (read from the ROM: -Prom).
+        Shot("$g-party-detail-stats", bw, bh + 500, bd, companion("PARTY", mon = 1, snap = { snapshot().let { s -> s.copy(
+            pokedex = com.pokedaisy.app.companion.data.PokedexState(
+                if (activeGame == GameKind.EMERALD) com.pokedaisy.app.companion.data.POKEDEX_EMERALD else com.pokedaisy.app.companion.data.POKEDEX_FIRERED_REV1,
+                emptySet(), emptySet(), true),
+            party = s.party.map { m -> m.copy(stats = com.pokedaisy.app.companion.data.MonStats(List(6) { 20 }, List(6) { 0 }, 3, List(6) { 30 }, abilityNum = 0)) }) } })) {
+            onAllNodesWithText("STATS", ignoreCase = true).onFirst().performClick()
+        },
         Shot("$g-party-deposit-pick", bw, bh, bd, companion("PARTY", mon = 1, items = true, snap = ::boxesSnapshot)) {
             onAllNodesWithText("DEPOSIT", ignoreCase = true).onFirst().performClick()
         },
@@ -1707,6 +2733,13 @@ fun main(args: Array<String>) {
         Shot("$g-party-held", bw, bh, bd, companion("PARTY") {
             snapshot().let { s -> s.copy(party = s.party.mapIndexed { i, m -> m.copy(heldItemId = listOf(13, 183).getOrElse(i) { 0 }) }) }
         }),
+        // The second Pokémon shiny: the gold sparkle (on the Game Boy beside its level), and in its summary.
+        Shot("$g-party-shiny", bw, bh, bd, companion("PARTY") {
+            snapshot().let { s -> s.copy(party = s.party.mapIndexed { i, m -> if (i == 1) m.copy(shiny = true) else m }) }
+        }),
+        Shot("$g-party-detail-shiny", bw, bh, bd, companion("PARTY", mon = 1) {
+            snapshot().let { s -> s.copy(party = s.party.mapIndexed { i, m -> if (i == 1) m.copy(shiny = true) else m }) }
+        }),
         // The second Pokémon nicknamed (GitHub #228): the slot shows the nickname, the summary adds the species.
         Shot("$g-party-nickname", bw, bh, bd, companion("PARTY") {
             snapshot().let { s -> s.copy(party = s.party.mapIndexed { i, m -> if (i == 1) m.copy(nickname = "Skyler") else m }) }
@@ -1735,6 +2768,23 @@ fun main(args: Array<String>) {
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("CENTER")).performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("HEAL THE PARTY")).performSemanticsAction(SemanticsActions.OnClick)
         },
+        // The DS games' NICKNAME: the letter keys on the companion, a name half typed.
+        Shot("$g-party-detail-center-nickname", bw, bh, bd, run {
+            val c = companion("PARTY", mon = 1, items = true, snap = ::centerSnapshot)
+            ({ previewCenterHere = true; c() })
+        }) {
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("CENTER")).performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("NICKNAME")).performSemanticsAction(SemanticsActions.OnClick)
+            for (k in listOf("Z", "E", "D")) onNodeWithText(k).performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // QUICK HATCH: the lead as an Egg gets HATCH; its question; what it says once done.
+        Shot("$g-party-detail-hatch", bw, bh, bd, companion("PARTY", mon = 0, items = true, snap = ::eggSnapshot)),
+        Shot("$g-party-detail-hatch-ask", bw, bh, bd, companion("PARTY", mon = 0, items = true, snap = ::eggSnapshot)) {
+            onNodeWithText("HATCH").performClick()
+        },
+        Shot("$g-party-detail-hatch-done", bw, bh, bd, companion("PARTY", mon = 0, items = true, snap = ::eggSnapshot)) {
+            onNodeWithText("HATCH").performClick(); waitForIdle(); onAllNodesWithText("HATCH").onLast().performClick()
+        },
         Shot("$g-expand-offer", bw, bh, bd, companion("PARTY", expandOffer = true)),
         Shot("$g-party-detail", bw, bh, bd, companion("PARTY", mon = 0)),
         // A move tapped in the summary: its own page (the second move, then the first: a damaging one in every party).
@@ -1746,13 +2796,27 @@ fun main(args: Array<String>) {
         // In the game's home town, which its own region map shows (Emerald has no Pallet Town rect).
         // After SWAP SCREENS: SETTINGS again, on that row and scrolled to it.
         Shot("$g-settings-after-swap", bw, bh, bd, companion("SETTINGS", settingsRow = "SWAP SCREENS")),
+        // COMPANION BUTTON's pick-list (ON, BOTTOM SCREEN ONLY, OFF).
+        Shot("$g-settings-companion-button", bw, bh, bd, companion("SETTINGS", settingsRow = "COMPANION BUTTON")) {
+            onNodeWithText("COMPANION BUTTON").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
         // APP > TIPS, with its NEW tag.
         Shot("$g-settings-tips", bw, bh, bd, companion("SETTINGS", settingsRow = "TIPS")),
-        Shot("$g-settings-autorun", bw, bh, bd, companion("SETTINGS", settingsRow = "AUTO-RUN")),
+        // L2 / R2 step the group tabs: two on and one back from the top, and to the last (the tabs' column follows).
+        com.pokedaisy.app.companion.ui.CompanionKeys().let { keys ->
+            Shot("$g-settings-triggers", bw, bh, bd, companion("SETTINGS", keys = keys)) { pressTriggers(keys, "R2", "R2", "R2", "L2") }
+        },
+        com.pokedaisy.app.companion.ui.CompanionKeys().let { keys ->
+            Shot("$g-settings-triggers-end", bw, bh, bd, companion("SETTINGS", keys = keys)) { pressTriggers(keys, *Array(14) { "R2" }) }
+        },
+        Shot("$g-settings-autorun", bw, bh, bd, companion("SETTINGS")) { openQol(); onNodeWithText("AUTO-RUN").performScrollTo() },
         Shot("$g-settings-flystyle", bw, bh, bd, companion("SETTINGS", settingsRow = "FLY STYLE")),
         Shot("$g-settings-rideon", bw, bh, bd, companion("SETTINGS", settingsRow = "RIDE ON")),
         Shot("$g-settings-battleview", bw, bh, bd, companion("SETTINGS", settingsRow = "BATTLE VIEW")),
         Shot("$g-settings-hidemenu", bw, bh, bd, companion("SETTINGS", settingsRow = "HIDE BATTLE MENU")),
+        Shot("$g-settings-mapopens", bw, bh, bd, companion("SETTINGS", settingsRow = "MAP OPENS ON")),
+        Shot("$g-settings-mapopens-pick", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("MAP OPENS ON").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) },
+        Shot("$g-settings-ra-proxy", bw, bh, bd, companion("SETTINGS", settingsRow = "RAOfflineProxy")),
         Shot("$g-settings-battery-low", bw, bh, bd, companion("SETTINGS", battery = BatteryStatus(9, charging = false))),
         Shot("$g-settings-battery-charging", bw, bh, bd, companion("SETTINGS", battery = BatteryStatus(100, charging = true))),
         Shot("$g-card", bw, bh, bd, companion("CARD", snap = ::card)),
@@ -1781,6 +2845,28 @@ fun main(args: Array<String>) {
                 x = if (game == GameKind.EMERALD) 10 else 40, y = if (game == GameKind.EMERALD) 25 else 8,
             )
         }),
+        // FLY on the map: six of the towns visited (FireRed's first six, Emerald's), the rest greyed. A town picked in
+        // PLACES (FireRed's Cerulean, Emerald's Lavaridge: each the fourth town, so near the list's top that it's drawn)
+        // gets its card by it.
+        *(if (game == GameKind.FIRERED || game == GameKind.EMERALD) {
+            val town = if (game == GameKind.EMERALD) "Lavaridge Town" else "Cerulean City"
+            val flyer = { PreviewFly(flyTowns(game).take(6), flyTowns(game)) }
+            // Only the first three visited: the picked town's FLY greyed.
+            val early = { PreviewFly(flyTowns(game).take(3), flyTowns(game)) }
+            fun pick(name: String): SkikoComposeUiTest.() -> Unit = {
+                onNodeWithText("PLACES", ignoreCase = true).performClick()
+                mainClock.advanceTimeBy(300)
+                onNodeWithText(name, ignoreCase = true).performClick()
+                mainClock.advanceTimeBy(400)
+                // The card's AREA MAP comes once the place's map is worked out, off the UI thread.
+                runCatching { waitUntil(3_000) { mainClock.advanceTimeBy(50); onAllNodesWithText("AREA MAP", ignoreCase = true).fetchSemanticsNodes().isNotEmpty() } }
+            }
+            arrayOf(
+                Shot("$g-map-pick-card", bw, bh, bd, companion("MAP", fly = flyer(), snap = ::snapshotWithFlyer)) { pick(town)() },
+                Shot("$g-map-pick-card-greyed", bw, bh, bd, companion("MAP", fly = early(), snap = ::snapshotWithFlyer)) { pick(town)() },
+                Shot("$g-map-fly", bw, bh, bd, companion("MAP", fly = flyer(), snap = ::snapshotWithFlyer)),
+            )
+        } else emptyArray()),
         // A tap on the map: FireRed's Mt. Moon tile on Route 4 (two names), Emerald's Fortree City.
         Shot("$g-map-tap", bw, bh, bd, companion("MAP") {
             val sec = homeMapsec(game)
@@ -1795,10 +2881,23 @@ fun main(args: Array<String>) {
             arrayOf(
                 Shot("$g-area-map", bw, bh, bd, companion("MAP") { areaSnapshot(spot) }),
                 Shot("$g-area-map-region", bw, bh, bd, companion("MAP") { areaSnapshot(spot) }) { onNodeWithText("REGION MAP").performClick() },
-                Shot("$g-area-map-floor", bw, bh, bd, companion("MAP") { areaSnapshot(spot) }) {
-                    onNodeWithText(spot.otherFloor).performClick()
-                },
+                *(if (spot.otherFloor.isEmpty()) emptyArray() else arrayOf(
+                    Shot("$g-area-map-floor", bw, bh, bd, companion("MAP") { areaSnapshot(spot) }) {
+                        onNodeWithText(spot.otherFloor).performClick()
+                    },
+                )),
                 Shot("$g-area-map-zoom", bw, bh, bd, companion("MAP") { areaSnapshot(spot) }) { onNodeWithContentDescription("ZOOM").performClick() },
+            )
+        } ?: emptyArray()),
+        // A Game Boy town's AREA map (-Prom): the region map with AREA MAP, then the town with the maps it joins, ZOOM.
+        *(outdoorAreaSpot(game)?.let { spot ->
+            arrayOf(
+                Shot("$g-area-town-region", bw, bh, bd, companion("MAP") { areaSnapshot(spot) }),
+                // AREA MAP picked (a Game Boy town map isn't drawn here: no button to tap).
+                Shot("$g-area-town", bw, bh, bd, companion("MAP") { areaSnapshot(spot, pickArea = true) }),
+                Shot("$g-area-town-zoom", bw, bh, bd, companion("MAP") { areaSnapshot(spot, pickArea = true) }) {
+                    onNodeWithContentDescription("ZOOM").performClick()
+                },
             )
         } ?: emptyArray()),
         *(if (activeRegionMap() != null) arrayOf(
@@ -1886,7 +2985,7 @@ fun main(args: Array<String>) {
         // LAST BALL: the ball button over the panel's corner, and in ONE-TAP MOVES' row.
         Shot("$g-battle-last-ball", bw, bh, bd, { previewLastBall = lastBallPreview(); companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT) }() }, { previewLastBall = null }),
         Shot("$g-battle-last-ball-onetap", bw, bh, bd, { previewLastBall = lastBallPreview(); companion("PARTY", oneTap = true) { battle(BATTLE_INPUT_ACTION_SELECT) }() }, { previewLastBall = null }),
-        // SETTINGS > ONE-TAP MOVES: the action menu with the moves where FIGHT was.
+        // SETTINGS > ONE-TAP MOVES + BATTLE COACH: the action menu with the moves where FIGHT was.
         Shot("$g-battle-onetap", bw, bh, bd, companion("PARTY", oneTap = true) { battle(BATTLE_INPUT_ACTION_SELECT) }),
         // The POKéMON pane: from the action menu, and over the game's own party menu.
         Shot("$g-battle-switch", bw, bh, bd, companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT) }) {
@@ -1936,6 +3035,18 @@ fun main(args: Array<String>) {
         Shot("$g-battle-info", bw, bh, bd, companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT) }) {
             onNodeWithText("INFO").performClick()
         },
+        // CATCH: each ball's chance at the wild foe, best first; a tap on the line shows every ball.
+        Shot("$g-battle-info-catch", bw, bh, bd, companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT).withCatch() }) {
+            onNodeWithText("INFO").performClick()
+        },
+        Shot("$g-battle-info-catch-open", bw, bh, bd, companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT).withCatch() }) {
+            onNodeWithText("INFO").performClick()
+            onNodeWithContentDescription("Show every ball").performClick()
+        },
+        Shot("$g-battle-info-catch-details", bw, bh, bd, companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT).withCatch() }) {
+            onNodeWithText("INFO").performClick()
+            onNodeWithContentDescription("Show foe details").performClick()
+        },
         Shot("$g-battle-info-trainer", bw, bh, bd, companion("PARTY") { trainerBattle(BATTLE_INPUT_ACTION_SELECT) }) {
             onNodeWithText("INFO").performClick()
         },
@@ -1973,6 +3084,15 @@ fun main(args: Array<String>) {
             }
             t.copy(isDoubleBattle = true, battlePlayer = mine, battleOpponent = foes, enemyParty = emptyList(), enemyActive = -1)
         }),
+        // BATTLE FOCUS in a double: the Pokemon the game asks about (the first, then the second), and a foe tapped as the target.
+        Shot("$g-battle-focus-double", bw, bh, bd, companion("PARTY", battleFocus = true) { focusDouble(BATTLE_POS_PLAYER_LEFT) }),
+        Shot("$g-battle-focus-double-second", bw, bh, bd, companion("PARTY", battleFocus = true) { focusDouble(BATTLE_POS_PLAYER_RIGHT) }),
+        Shot("$g-battle-focus-double-flip", bw, bh, bd, companion("PARTY", battleFocus = true) { focusDouble(BATTLE_POS_PLAYER_LEFT) }) {
+            onNodeWithContentDescription("Show the foe").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-battle-focus-double-foe", bw, bh, bd, companion("PARTY", battleFocus = true) { focusDouble(BATTLE_POS_PLAYER_LEFT) }) {
+            onAllNodesWithContentDescription(focusDoubleFoeLabel())[0].performClick()
+        },
         Shot("$g-battle-suggestions", bw, bh, bd, companion("PARTY") { battle(BATTLE_INPUT_ACTION_SELECT) }) {
             onNodeWithText("SUGGESTIONS").performClick()
         },
@@ -2000,6 +3120,17 @@ fun main(args: Array<String>) {
         },
         // USE / GIVE (FieldItems.kt): the row marks (the Potion and the Poké Ball; Oak's Parcel has none)...
         Shot("$g-items-marks", bw, bh, bd, companion("ITEMS", items = true)),
+        // The PC's items (Game Boy): the PC button switches the list to them, then a stored item's WITHDRAW asks how many.
+        Shot("$g-items-pcitems", bw, bh, bd, companion("ITEMS", items = true, pcItems = true)) {
+            onNodeWithText("PC").performClick()
+        },
+        Shot("$g-items-pcitems-withdraw", bw, bh, bd, companion("ITEMS", items = true, pcItems = true)) {
+            onNodeWithText("PC").performClick()
+            repeat(10) { mainClock.advanceTimeByFrame() }
+            onAllNodesWithText("7", substring = true)[0].performClick()
+            repeat(10) { mainClock.advanceTimeByFrame() }
+            onNodeWithText("WITHDRAW").performClick()
+        },
         // PC anywhere: the PC button over the sort button, then its "not now" popped up over the bag.
         Shot("$g-items-pc", bw, bh, bd, companion("ITEMS", items = true)) {
             onNodeWithText("PC").performClick()
@@ -2038,18 +3169,34 @@ fun main(args: Array<String>) {
                 blocked = com.pokedaisy.app.companion.data.BlockedGames.GHOST_GREY)
         }),
         Shot("$g-settings", bw, bh, bd, companion("SETTINGS")),
+        // 1.7.2's rows: GUIDE HINTS (COMPANION) and the DS TOUCH SCREEN pick-list.
+        Shot("$g-settings-guide-hints", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("GUIDE HINTS").performScrollTo() },
+        // SETTINGS FOR flipped to THIS GAME: only the settings a game can have its own value of.
+        Shot("$g-settings-thisgame", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("SETTINGS FOR").performClick() },
+        Shot("$g-settings-thisgame-ff", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("SETTINGS FOR").performClick(); waitForIdle(); onNodeWithText("REWIND").performScrollTo()
+        },
         // DESCRIPTIONS and GROUP TABS hidden: the rows without their grey lines, the list without its tabs.
         Shot("$g-settings-look-hidden", bw, bh, bd, companion("SETTINGS"), {
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("DESCRIPTIONS")).performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("GROUP TABS")).performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
         }),
+        // CUSTOMIZE in a game (phase 2): its row in SETTINGS' LOOK; the wizard over the paused game, the game's own companion as
+        // the preview beside it (one screen), or alone with the companion on the other screen as its preview (two screens).
+        Shot("$g-settings-customize", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("CUSTOMIZE").performScrollTo() },
+        Shot("$g-customize-game-side", 1920, 1080, 2.625f, customizeGame(previewElsewhere = false, step = 1)),
+        Shot("$g-customize-game", 1920, 1080, 2.5f, customizeGame(previewElsewhere = true, step = 2)),
+        Shot("$g-customize-game-bottom", bw, bh, bd, customizeGameBottom(2)),
+        Shot("$g-settings-day-night", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("DAY AND NIGHT").performScrollTo()
+        },
         // MORE (left of the gear): the tabs off the bar as app icons, the TAB BAR link under them.
         Shot("$g-more", bw, bh, bd, companion("MORE")),
         // NUZLOCKE is under MORE in every game the tracker follows; off, the tab says so and offers TURN ON.
         Shot("$g-nuzlocke-off", bw, bh, bd, companion("NUZLOCKE")),
         // A run under way: the area here, the team, encounters and a fainted one.
-        Shot("$g-nuzlocke-run", bw, bh, bd, companion("NUZLOCKE") {
+        Shot("$g-nuzlocke-run", bw, bh, bd, {
             val run = com.pokedaisy.app.companion.data.NuzlockeRun(
                 encounters = listOf(
                     com.pokedaisy.app.companion.data.NuzlockeEncounter(88, "ROUTE 1", 16, com.pokedaisy.app.companion.data.NuzlockeOutcome.CAUGHT),
@@ -2062,9 +3209,52 @@ fun main(args: Array<String>) {
                     com.pokedaisy.app.companion.data.NuzlockeMon(3L, 10, "BUGSY", 6, "VIRIDIAN FOREST", dead = true, diedIn = "ROUTE 2", diedLevel = 6),
                 ),
             )
-            com.pokedaisy.app.companion.Nuzlocke.load(true, run.encode(), {}, {})
-            snapshot()
+            val content = companion("NUZLOCKE")()
+            val seeded: @Composable () -> Unit = {
+                DisposableEffect(Unit) {
+                    val game = com.pokedaisy.app.companion.Nuzlocke.preview(run)
+                    onDispose { com.pokedaisy.app.companion.Nuzlocke.close(game) }
+                }
+                content()
+            }
+            seeded
         }),
+        // SHINY HUNT (behind its flag): no hunt yet, then one under way with a phase and earlier hunts.
+        Shot("$g-hunt-none", bw, bh, bd, companion("HUNT")),
+        Shot("$g-hunt", bw, bh, bd, { huntPreview(companion("HUNT")()) }),
+        Shot("$g-hunt-resets", bw, bh, bd, { huntPreview(companion("HUNT")(), resets = true) }),
+        Shot("$g-hunt-options", bw, bh, bd, { huntPreview(companion("HUNT")()) }) {
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("OPTIONS")).performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+        },
+        // MISSIONS (an invented log, InventedMissions.kt): the list, a checklist mission opened, the filter, none yet.
+        Shot("$g-missions", bw, bh, bd, companion("MISSIONS", snap = { com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot()) })),
+        Shot("$g-missions-open", bw, bh, bd, companion("MISSIONS", snap = { com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot()) })) {
+            onNodeWithText("Seed Collector").performClick()
+            waitForIdle()
+        },
+        Shot("$g-missions-reward", bw, bh, bd, companion("MISSIONS", snap = { com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot()) })) {
+            onNodeWithText("Bakery Run").performClick()
+            waitForIdle()
+        },
+        Shot("$g-missions-filter", bw, bh, bd, companion("MISSIONS", snap = { com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot()) })) {
+            onNodeWithText("ALL").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+        },
+        // A quest menu game's INACTIVE quest (Lazarus, Super Mariomon): the grey tag, listed after the active ones.
+        Shot("$g-missions-inactive", bw, bh, bd, companion("MISSIONS", snap = {
+            com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot()).let { sv ->
+                sv.copy(missions = sv.missions!!.let { l -> l.copy(missions = l.missions.mapIndexed { i, m ->
+                    if (i == 1) m.copy(state = com.pokedaisy.app.companion.data.MissionState.INACTIVE) else m }) })
+            }
+        })),
+        // A game with several lists (Rhythm's Main / Daily / Raid Quests): a heading each, the game's own words.
+        Shot("$g-missions-lists", bw, bh, bd, companion("MISSIONS", snap = {
+            com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot(), lists = true)
+        })),
+        Shot("$g-missions-empty", bw, bh, bd, companion("MISSIONS", snap = {
+            com.pokedaisy.app.companion.data.InventedMissions.snapshot(snapshot()).let { it.copy(missions = it.missions!!.copy(missions = emptyList())) }
+        })),
         Shot("$g-more-full", bw, bh, bd, companion("MORE", barTabs = listOf("PARTY", "MAP"))),
         // Every app icon at once (a game can't have all of them off the bar with a ROM-less preview).
         Shot("$g-more-icons", bw, bh, bd, {
@@ -2078,13 +3268,24 @@ fun main(args: Array<String>) {
         // A tile opens its tab with MORE lit; the link opens SETTINGS > TAB BAR.
         Shot("$g-more-open", bw, bh, bd, companion("MORE")) { onNodeWithTag("more-STATES").performClick(); repeat(30) { mainClock.advanceTimeByFrame() } },
         Shot("$g-more-tabbar", bw, bh, bd, companion("MORE")) { onNodeWithTag("more-tab-bar").performClick(); repeat(30) { mainClock.advanceTimeByFrame() } },
-        // ASPECT on EXPAND: its AUTO ZOOM IN row under it.
+        // ASPECT on EXPAND: its AUTO ZOOM rows under it.
         Shot("$g-settings-expand", bw, bh, bd, companion("SETTINGS", expand = true)) {
-            onNodeWithText("AUTO ZOOM IN").performScrollTo()
+            onNodeWithText("AUTO ZOOM: TITLE / OTHER").performScrollTo()
+        },
+        // One AUTO ZOOM row's pick-list.
+        Shot("$g-settings-autozoom", bw, bh, bd, companion("SETTINGS", expand = true)) {
+            onNodeWithText("AUTO ZOOM: BATTLES").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // A DS game on DSPERATE: ASPECT's EXPAND says it's unavailable there, not NOT YET (GitHub #1064).
         Shot("$g-settings-expand-dsperate", bw, bh, bd, companion("SETTINGS", expand = true, dsperate = true)) {
             onNodeWithText("ASPECT").performScrollTo()
+        },
+        // A 3DS game on an Adreno device: 3DS CORE (AZAHAR RF picked, the game on Azahar until it restarts), then its pick-list.
+        Shot("$g-settings-3ds-core", bw, bh, bd, companion("SETTINGS", n3ds = true)) {
+            onNodeWithText("3DS CORE").performScrollTo()
+        },
+        Shot("$g-settings-3ds-core-pick", bw, bh, bd, companion("SETTINGS", n3ds = true)) {
+            onNodeWithText("3DS CORE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // SETTINGS > ZOOM's pick-list (no right stick needed).
         Shot("$g-settings-zoom", bw, bh, bd, companion("SETTINGS", expand = true)) {
@@ -2102,12 +3303,46 @@ fun main(args: Array<String>) {
         Shot("$g-settings-volume-popup", bw, bh, bd, companion("SETTINGS")) {
             onNodeWithText("GAME VOLUME").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
-        Shot("$g-settings-gameplay", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("TRADE EVOS").performScrollTo() },
+        Shot("$g-settings-gameplay", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("QUALITY OF LIFE").performScrollTo() },
+        // GAMEPLAY's helpers on their own page.
+        Shot("$g-settings-qol", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // EASY FISHING, further down the page.
+        Shot("$g-settings-qol-catch", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("EASY FISHING").performScrollTo()
+        },
         Shot("$g-settings-touch", bw, bh, bd, companion("SETTINGS")) {
             onNodeWithText("TOUCH CONTROLS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // GAME BUTTONS' subtitle, further down the list.
         Shot("$g-settings-subtitles", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("TWEAKS").performScrollTo() },
+        // GAMEPLAY's QUALITY OF LIFE row (how many are on), its page, and BATTLE's page (SETTINGS_PAGES).
+        Shot("$g-settings-qol-row", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("QUALITY OF LIFE").performScrollTo() },
+        Shot("$g-settings-qol-dsperate", bw, bh, bd, companion("SETTINGS", dsperate = true)) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-qol", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // ALWAYS CATCH on QUALITY OF LIFE.
+        Shot("$g-settings-qol-catch", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("ALWAYS CATCH").performScrollTo()
+        },
+        // GAME CLOCK on QUALITY OF LIFE (its pick-list open in the second).
+        Shot("$g-settings-qol-clock", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onAllNodesWithText("SEASON").let { if (it.fetchSemanticsNodes().isNotEmpty()) it.onFirst().performScrollTo() else onNodeWithText("GAME CLOCK").performScrollTo() }
+        },
+        Shot("$g-settings-qol-clock-pick", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("GAME CLOCK").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-battle", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("How the BATTLE tab helps you", substring = true).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
         Shot("$g-settings-ffmusic", bw, bh, bd, companion("SETTINGS")) { onNodeWithText("SPEED OPTIONS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); onAllNodesWithText("FF MUSIC").onFirst().performScrollTo().performClick() },
         // ASPECT's pick-list: WIDE tagged NOT YET (the preview's settings know no game).
         Shot("$g-settings-aspect", bw, bh, bd, companion("SETTINGS")) {
@@ -2163,65 +3398,143 @@ fun main(args: Array<String>) {
         Shot("$g-settings-fly-on-pick", bw, bh, bd, companion("SETTINGS")) {
             onNodeWithText("FLY ON").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
-        // The COMPANION group, ONE-TAP MOVES under BATTLE HINTS.
+        // APP > SEND A BUG REPORT on the companion: no typing there, PICTURES OF THE GAME instead.
+        Shot("$g-settings-bug-report", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("SEND A BUG REPORT").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+        },
+        // The BATTLE page, ONE-TAP MOVES and BATTLE COACH under BATTLE STYLE.
         Shot("$g-settings-companion", bw, bh, bd, companion("SETTINGS")) {
             onNodeWithText("ONE-TAP MOVES").performScrollTo()
         },
         // GAMEPLAY: WILD ENCOUNTERS, REUSABLE TMS, AUTO-RUN, RUN INDOORS, CHEATS, then WILD ENCOUNTERS flipped OFF and
         // REUSABLE TMS in view (OFF; -Pgame=UNBOUND: ON, greyed).
         Shot("$g-settings-controls", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText("WILD ENCOUNTERS").performScrollTo()
         },
         Shot("$g-settings-reusable-tms", bw, bh, bd, companion("SETTINGS")) {
             // Scrolled to AUTO-RUN, the row under it: a greyed row (Unbound's, Radical Red's: BUILT_IN) won't scroll to itself here.
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("AUTO-RUN")).performScrollTo()
         },
         // NO HMS NEEDED under REUSABLE TMS (OFF), then flipped ON.
         Shot("$g-settings-hm-free", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("NO HMS NEEDED")).performScrollTo()
         },
         // EXP SHARE's pick-list (OFF / SPLIT / FULL EXP, the note on what each does).
         Shot("$g-settings-exp-share", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("EXP SHARE")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // LEVEL CAP turned on: the row shows the cap now (the preview's LV 14).
         Shot("$g-settings-level-cap", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL CAP")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // AUTO REFILL turned on.
         Shot("$g-settings-auto-refill", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("AUTO REFILL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // FIELD POISON turned off (LOW HP BEEP above it, still the game's).
         Shot("$g-settings-field-poison", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("FIELD POISON")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // BOSS RETRY turned on.
         Shot("$g-settings-boss-retry", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("BOSS RETRY")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // SHINY ALERT turned on: the subtitle counts the hunt (the preview's 312).
         Shot("$g-settings-shiny-alert", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("SHINY ALERT")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         Shot("$g-settings-hm-free-on", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("NO HMS NEEDED")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // PLAYER LOOK under REUSABLE TMS, then its tiles (OFF = the player's own hero, then the other games' heroes).
         Shot("$g-settings-player-look", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("RUN INDOORS")).performScrollTo()
         },
         Shot("$g-settings-player-look-pick", bw, bh, bd, companion("SETTINGS")) {
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("PLAYER LOOK")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
-        // SHINY ODDS under REUSABLE TMS, then its pick-list (the debug build's, with 1 IN 4 and 1 IN 1).
+        // LEVEL UP ALL's pop-ups, one step further each.
+        Shot("$g-settings-level-up-who", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-level-up-target", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PARTY AND PC").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-level-up-pick", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PARTY AND PC").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PICK A LEVEL").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-level-up-picked", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PARTY ONLY").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PICK A LEVEL").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("DONE").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-level-up-moves", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PARTY AND PC").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("HIGHEST", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-level-up-confirm", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PARTY AND PC").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("HIGHEST", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("ASK FOR EACH").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("$g-settings-level-up-ask", bw, bh, bd, companion("SETTINGS")) {
+            onNodeWithText("QUALITY OF LIFE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("LEVEL UP ALL")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("PARTY AND PC").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("HIGHEST", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("ASK FOR EACH").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("RAISE").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // SHINY ODDS under REUSABLE TMS, then its pick-list, down to 1 IN 1.
         Shot("$g-settings-shiny-odds", bw, bh, bd, companion("SETTINGS")) {
-            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("CHEATS")).performScrollTo()
+            openQol()
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("SHINY ODDS")).performScrollTo()
         },
         Shot("$g-settings-shiny-odds-pick", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText(com.pokedaisy.app.companion.i18n.tr("SHINY ODDS")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         Shot("$g-settings-wild", bw, bh, bd, companion("SETTINGS")) {
+            openQol()
             onNodeWithText("WILD ENCOUNTERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         // DISPLAY OPTIONS: STATUS BAR, SHADERS, OVERLAY.
@@ -2264,6 +3577,8 @@ fun main(args: Array<String>) {
             onNodeWithText("STATES").performSemanticsAction(SemanticsActions.OnClick)
         },
         *dexShots(game, live, bw, bh, bd).toTypedArray(),
+        *dexFormShots(game, bw, bh, bd).toTypedArray(),
+        *gbDexShots(game, bw, bh, bd).toTypedArray(),
         Shot("$g-guide", bw, bh, bd, companion("GUIDE") { live?.invoke(snapshot()) ?: snapshot() }),
         // HERE in a town (guideTown), with the save's flags.
         Shot("$g-guide-town", bw, bh, bd, companion("GUIDE") {
@@ -2306,9 +3621,194 @@ fun main(args: Array<String>) {
         Shot("$g-guide-boss", bw, bh, bd, companion("GUIDE") { live?.invoke(snapshot()) ?: snapshot() }) {
             if (live != null) onNodeWithText("NEXT BOSS").performClick() // a live page: -Prom only
         },
+        // NEXT BOSS's coach (BossCoach) over invented creatures: WHO TO BRING and WATCH FOR as the page draws them, every
+        // entry's hint and answer open on the first two (a live boss page needs -Prom and a save that reads its PC).
+        Shot("$g-guide-coach", bw, bh, bd, {
+            val plan = previewCoachPlan()
+            val guide = com.pokedaisy.app.companion.data.GameGuide(
+                pages = listOf(com.pokedaisy.app.companion.data.GuidePage("NEXT BOSS", com.pokedaisy.app.companion.ui.coachSections(plan))),
+                verified = false,
+            )
+            val content: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.theme.AppTheme {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF2C7868))) {
+                        com.pokedaisy.app.companion.ui.GameBackdrop(com.pokedaisy.app.companion.data.activeGame)
+                        com.pokedaisy.app.companion.ui.GuideScreen(
+                            com.pokedaisy.app.companion.ui.GuideSource(guide, null, null, null),
+                            com.pokedaisy.app.companion.ui.GuideUiState().apply { page = "NEXT BOSS" }, snapshot(), androidx.compose.ui.Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+            content
+        }) {
+            onNodeWithText("DRIPLET").performClick(); onNodeWithText("DRIPLET").performClick()
+            onNodeWithText("EMBERPUP").performClick()
+        },
+        // A game kit's own GUIDE (KitGuideText, since 1.7.2), from an invented guide.txt; and the notice before it.
+        Shot("$g-guide-kit", bw, bh, bd, {
+            val pages = com.pokedaisy.app.companion.kits.KitGuideText.read(KIT_GUIDE)
+            val guide = com.pokedaisy.app.companion.data.OwnGuide(pages, emptyList(), keep = false).over(null)
+            val content: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.theme.AppTheme {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF2C7868))) {
+                        com.pokedaisy.app.companion.ui.GuideScreen(
+                            com.pokedaisy.app.companion.ui.GuideSource(guide, null, null, com.pokedaisy.app.companion.data.GuideId.KIT),
+                            com.pokedaisy.app.companion.ui.GuideUiState().apply { page = "WHERE IS" }, snapshot(), androidx.compose.ui.Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+            content
+        }) {
+            onNodeWithText("The lantern").performClick(); onNodeWithText("The lantern").performClick()
+        },
+        Shot("$g-guide-kit-notice", bw, bh, bd, {
+            val content: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.theme.AppTheme {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF2C7868))) {
+                        com.pokedaisy.app.companion.ui.GuideNotice(verified = false, onAccept = {}, onBack = {}, kitAuthor = "Marigold")
+                    }
+                }
+            }
+            content
+        }),
+        Shot("$g-guide-all-bosses", bw, bh, bd, companion("GUIDE") { live?.invoke(snapshot()) ?: snapshot() }) {
+            if (live != null) onNodeWithText("ALL BOSSES").performClick() // a live page: -Prom only
+        },
         Shot("$g-guide-stuck", bw, bh, bd, companion("GUIDE") { live?.invoke(snapshot()) ?: snapshot() }) {
             onNodeWithText("STUCK?").performClick()
         },
+        // EVOLUTIONS: the vanilla table, or the DEX's own evolution reader for a hack's scheme (-Prom: Unbound's CFRU table).
+        Shot("$g-guide-evolutions", bw, bh, bd, companion("GUIDE", barTabs = listOf("GUIDE", "PARTY")) { live?.invoke(snapshot()) ?: snapshot() }) {
+            onAllNodesWithText("EVOLUTIONS").let { if (it.fetchSemanticsNodes().isNotEmpty()) it[0].performClick() }
+        },
+        // WILD PIN (WildPins.preview): HERE's GRASS / CAVE rows with a PIN each, the rarest one pinned, and greyed with the
+        // NUZLOCKE tracker on. The wild lists need -Prom; the list is scrolled to them.
+        *listOf("pin" to 0, "pinned" to 1, "pin-nuzlocke" to 2).map { (name, mode) ->
+            Shot("$g-guide-$name", bw, bh, bd, {
+                val s = live?.invoke(snapshot()) ?: snapshot()
+                val rarest = s.guideTables?.let { com.pokedaisy.app.companion.data.GuideRomSource.encounters(it, s.mapGroup, s.mapNum) }
+                    ?.grass?.lastOrNull()?.species ?: 0
+                com.pokedaisy.app.companion.WildPins.preview(pinned = if (mode == 1) rarest else 0, nuzlocke = mode == 2)
+                val content: @Composable () -> Unit = {
+                    com.pokedaisy.app.companion.ui.theme.AppTheme {
+                        val ui = androidx.compose.runtime.remember { com.pokedaisy.app.companion.ui.GuideUiState() }
+                        val source = com.pokedaisy.app.companion.ui.rememberGuide(s.game, s.pokedex, s.guideTables)
+                        if (source != null) com.pokedaisy.app.companion.ui.GuideScreen(source, ui, s)
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            repeat(20) { androidx.compose.runtime.withFrameNanos { } }
+                            ui.list.scrollToItem(1)
+                        }
+                    }
+                }
+                content
+            })
+        }.toTypedArray(),
+        // The HUD's WILD (WildPins.preview): its panel with a PIN on every grass, surfing and rod row, one pinned (a grass
+        // one, then a fishing one: both rods' rows), NUZLOCKE greyed (its reason once); and the WILD button wearing the pin.
+        *listOf("pin" to 0, "pinned" to 1, "pin-nuzlocke" to 2, "pinned-button" to 3, "pinned-rod" to 4, "dock" to 5, "not-caught" to 6).map { (name, mode) ->
+            Shot("hud-wild-$name", tw, th, td, {
+                // NOT CAUGHT (WildUncaughtOnly): the caught ones left out.
+                com.pokedaisy.app.companion.ui.WildUncaughtOnly.on = mode == 6
+                val wild = listOf(
+                    com.pokedaisy.app.companion.ui.HudWild("GRASS / CAVE", 16, 2, 4, 45, seen = true, caught = true),
+                    com.pokedaisy.app.companion.ui.HudWild("GRASS / CAVE", 19, 2, 4, 45, seen = true, caught = false),
+                    com.pokedaisy.app.companion.ui.HudWild("GRASS / CAVE", 63, 5, 5, 10, seen = false, caught = false),
+                    com.pokedaisy.app.companion.ui.HudWild("SURFING", 72, 5, 30, 100, seen = true, caught = false),
+                    com.pokedaisy.app.companion.ui.HudWild("OLD ROD", 129, 5, 5, 100, seen = true, caught = true),
+                    com.pokedaisy.app.companion.ui.HudWild("SUPER ROD", 129, 25, 30, 60, seen = true, caught = true),
+                    com.pokedaisy.app.companion.ui.HudWild("SUPER ROD", 130, 25, 30, 40, seen = false, caught = false),
+                )
+                com.pokedaisy.app.companion.WildPins.preview(
+                    pinned = when (mode) { 1, 3 -> 19; 4 -> 129; else -> 0 }, nuzlocke = mode == 2,
+                    method = if (mode == 4) com.pokedaisy.app.companion.data.WildPin.Method.FISHING else com.pokedaisy.app.companion.data.WildPin.Method.LAND,
+                )
+                val s = snapshot()
+                val content: @Composable () -> Unit = {
+                    com.pokedaisy.app.companion.ui.theme.AppTheme {
+                        androidx.compose.foundation.layout.Box(
+                            androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF3A6A48)),
+                        ) {
+                            com.pokedaisy.app.companion.ui.FieldHud(
+                                s, shown = true,
+                                // DOCK: WILD opens at the picture's left (not in the middle, over the player; the right is the minimap's).
+                                if (mode == 5) com.pokedaisy.app.companion.FieldHudStyle(layout = com.pokedaisy.app.companion.FieldHudLayout.DOCK)
+                                else com.pokedaisy.app.companion.FieldHudStyle(), wild = wild,
+                                initialPanel = if (mode == 3) null else com.pokedaisy.app.companion.ui.FieldHudPanel.WILD,
+                            )
+                        }
+                    }
+                }
+                content
+            })
+        }.toTypedArray(),
+        // HUD > SHOW > HEAL on: the HEAL button by PC, then its YES / NO.
+        *listOf("hud-heal" to false, "hud-heal-ask" to true).map { (name, ask) ->
+            Shot(name, tw, th, td, {
+                com.pokedaisy.app.companion.ui.WildUncaughtOnly.on = false
+                val s = snapshot()
+                val content: @Composable () -> Unit = {
+                    com.pokedaisy.app.companion.ui.theme.AppTheme {
+                        androidx.compose.foundation.layout.Box(
+                            androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF3A6A48)),
+                        ) {
+                            com.pokedaisy.app.companion.ui.FieldHud(
+                                // HEAL is off until turned on (FieldHudStyle's default): on here.
+                                s, shown = true, com.pokedaisy.app.companion.FieldHudStyle(hidden = emptySet()), itemUse = PreviewItemUse(s.party, false, false, false),
+                            )
+                        }
+                    }
+                }
+                content
+            }) {
+                // The HUD is drawn scaled (a mouse click can't be injected there) and measured twice (two HEALs): the first one's click.
+                if (ask) onAllNodesWithText("HEAL")[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            }
+        }.toTypedArray(),
+        // A PC fan game's HUD (PcGameActivity): the invented PC game's party, Town Map and bag over a 4:3 stand-in for the
+        // game's picture, its WILD from the game's own names and icons (HudWild.name / icon), then its panels.
+        *listOf("pc-hud" to null, "pc-hud-wild" to com.pokedaisy.app.companion.ui.FieldHudPanel.WILD,
+            "pc-hud-map" to com.pokedaisy.app.companion.ui.FieldHudPanel.MAP, "pc-hud-bag" to com.pokedaisy.app.companion.ui.FieldHudPanel.BAG,
+        ).map { (name, panel) ->
+            Shot(name, tw, th, td, {
+                com.pokedaisy.app.companion.ui.InventedCompanion.install()
+                val s = com.pokedaisy.app.companion.ui.InventedCompanion.snapshot()
+                val party = s.party
+                val wild = listOf(
+                    com.pokedaisy.app.companion.ui.HudWild("GRASS / CAVE", 1, 3, 5, 40, seen = true, caught = true, name = party.getOrNull(0)?.name, icon = party.getOrNull(0)?.iconAsset),
+                    com.pokedaisy.app.companion.ui.HudWild("GRASS / CAVE", 2, 3, 6, 35, seen = true, caught = false, name = party.getOrNull(1)?.name, icon = party.getOrNull(1)?.iconAsset),
+                    com.pokedaisy.app.companion.ui.HudWild("GRASS / CAVE", 3, 4, 4, 25, seen = false, caught = false, name = party.getOrNull(2)?.name, icon = party.getOrNull(2)?.iconAsset),
+                    com.pokedaisy.app.companion.ui.HudWild("SURFING", 4, 10, 20, 100, seen = true, caught = false, name = party.getOrNull(3)?.name, icon = party.getOrNull(3)?.iconAsset),
+                )
+                val content: @Composable () -> Unit = {
+                    com.pokedaisy.app.companion.ui.theme.AppTheme {
+                        androidx.compose.foundation.layout.BoxWithConstraints(
+                            androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
+                        ) {
+                            val dens = androidx.compose.ui.platform.LocalDensity.current
+                            val w = with(dens) { maxWidth.toPx() }
+                            val h = with(dens) { maxHeight.toPx() }
+                            val gw = minOf(w, h * 4f / 3f)
+                            val frame = androidx.compose.ui.geometry.Rect((w - gw) / 2, 0f, (w + gw) / 2, h)
+                            androidx.compose.foundation.layout.Box(
+                                androidx.compose.ui.Modifier.padding(start = with(dens) { frame.left.toDp() })
+                                    .size(with(dens) { gw.toDp() }, maxHeight).background(androidx.compose.ui.graphics.Color(0xFF3A6A48)),
+                            )
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                com.pokedaisy.app.companion.ui.LocalItemNames provides com.pokedaisy.app.companion.ui.InventedCompanion.itemNames,
+                            ) {
+                                com.pokedaisy.app.companion.ui.FieldHud(
+                                    s, shown = true, com.pokedaisy.app.companion.FieldHudStyle(), frame = frame, wild = wild,
+                                    initialPanel = panel, onOpenCompanion = {},
+                                )
+                            }
+                        }
+                    }
+                }
+                content
+            })
+        }.toTypedArray(),
         // A randomized FireRed / Emerald (RandomizedRetail): TIPS with its RANDOMIZED section, WHERE IS without the gifts and
         // legendaries (Randomized.HIDE). The tables are retail's here; only the guide's lines change.
         *(if (game != GameKind.FIRERED && game != GameKind.EMERALD) emptyArray() else arrayOf(
@@ -2408,11 +3908,20 @@ fun main(args: Array<String>) {
             }
         }),
         Shot("library-list", tw, th, td, activity { LibraryActivity() }),
+        // A quick view held and dragged: RECENT carried two places right, past GBA and HACKS (QuickViewPills' onReorder).
+        Shot("library-views-dragged", tw, th, td, activity { LibraryActivity() }) {
+            onNodeWithText("RECENT", substring = true).performTouchInput {
+                down(center)
+                advanceEventTime(900)
+                repeat(30) { moveBy(androidx.compose.ui.geometry.Offset(14f, 0f)); advanceEventTime(16) }
+                up()
+            }
+        },
         // The quick views (pills over the games): ALL, FAVORITES, RECENT, one per console the library holds and HACKS,
         // each in its colour; the open one striped like the console's cover art.
         Shot("library-views", tw, th, td, activity { platformLibrary(); LibraryActivity() }),
         Shot("library-views-grid", tw, th, td, activity { platformLibrary(); LibraryActivity() }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
         },
         Shot("library-views-favorites", tw, th, td, activity { platformLibrary(com.pokedaisy.app.companion.data.LibraryView.FAVORITES); LibraryActivity() }),
         Shot("library-views-recent", tw, th, td, activity { platformLibrary(com.pokedaisy.app.companion.data.LibraryView.RECENT); LibraryActivity() }),
@@ -2421,19 +3930,32 @@ fun main(args: Array<String>) {
         Shot("library-views-gba", tw, th, td, activity { platformLibrary(com.pokedaisy.app.companion.data.LibraryView.GBA); LibraryActivity() }),
         Shot("library-views-ds", tw, th, td, activity { platformLibrary(com.pokedaisy.app.companion.data.LibraryView.DS); LibraryActivity() }),
         Shot("library-views-hacks", tw, th, td, activity { platformLibrary(com.pokedaisy.app.companion.data.LibraryView.HACKS); LibraryActivity() }),
+        Shot("library-views-randomized", tw, th, td, activity { platformLibrary(com.pokedaisy.app.companion.data.LibraryView.RANDOMIZED); LibraryActivity() }),
         // GAMES / TOOLS / SETTINGS: a rail down the left of a wide screen, a bar along the bottom of an upright one. Each with
         // the games, then TOOLS open.
         // A big game being got ready to start: the library dimmed under the rocking ball.
         Shot("library-loading", tw, th, td, activity { LibraryActivity().apply { preparing = File(android.content.Context().filesDir, "roms/firered-hack.gba") } }) {
             mainClock.advanceTimeBy(1200)
         },
+        // The same over the game's own art (ScreenScraper's).
+        Shot("library-loading-art", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); LibraryActivity().apply { preparing = File(c.filesDir, "roms/firered-hack.gba") } }) {
+            mainClock.advanceTimeBy(1200)
+        },
         Shot("library-loading-phone", 1080, 2400, 2.625f, activity { LibraryActivity().apply { preparing = File(android.content.Context().filesDir, "roms/firered-hack.gba") } }) {
             mainClock.advanceTimeBy(1200)
         },
-        Shot("library-tools", tw, th, td, activity { platformLibrary(); LibraryActivity() }) { onNodeWithContentDescription("Toggle view").performClick() },
+        Shot("library-tools", tw, th, td, activity { platformLibrary(); LibraryActivity() }) { pickLibraryView("GRID") },
         Shot("library-tools-open", tw, th, td, activity { platformLibrary(); LibraryActivity().apply { toolsOpen = true } }),
+        // MENU BAR SIZE COMPACT: the rail's icons alone.
+        Shot("library-tools-compact", tw, th, td, activity { platformLibrary(); LibraryActivity().apply { toolsOpen = true } }) {
+            com.pokedaisy.app.companion.ui.theme.CustomLook.changeMenuBar(size = com.pokedaisy.app.companion.ui.theme.MenuBarSize.COMPACT)
+        },
         Shot("library-tools-phone", 1080, 2400, 2.625f, activity { platformLibrary(); LibraryActivity() }),
         Shot("library-tools-phone-open", 1080, 2400, 2.625f, activity { platformLibrary(); LibraryActivity().apply { toolsOpen = true } }),
+        // Jobs that go on whatever page is open, floating at the bottom with the note that the app can still be used.
+        Shot("library-background-tasks", tw, th, td, activity { platformLibrary(); LibraryActivity() }) { previewBackgroundTasks() },
+        Shot("library-background-tasks-phone", 1080, 2400, 2.625f, activity { platformLibrary(); LibraryActivity() }) { previewBackgroundTasks() },
+        Shot("settings-background-tasks", tw, th, td, activity { SettingsActivity() }) { previewBackgroundTasks(finished = true) },
         // LINK PLAY's setup list (LinkActivity can't render here): one game picked, ADD A GAME as a button under it.
         Shot("link-slots", tw, th, td, {
             {
@@ -2472,6 +3994,10 @@ fun main(args: Array<String>) {
         // The dual-screen launcher: the list on the top screen, the selected game's media on the bottom.
         Shot("launcher-main", tw, th, td, launcher()),
         Shot("launcher-second", bw, bh, bd, launcher(second = true)),
+        // A game with a save: its card (the trainer, the party, the save tools) in the story's place.
+        Shot("launcher-second-save", bw, bh, bd, launcher(second = true, save = true)),
+        // ... and on the wide top screen (SWAP): the card in the story's place.
+        Shot("launcher-main-swapped-save", tw, th, td, launcher(swapped = true, save = true)),
         Shot("launcher-second-down", bw, bh, bd, launcher(second = true)) { pressKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) },
         // Signed out, no media: the cover, the library's facts and how to get the rest.
         // ScreenScraper off (the release): the list alone on the main screen, no second screen and no SWAP.
@@ -2662,6 +4188,20 @@ fun main(args: Array<String>) {
         // Picks are set on the state (Emerald's KADABRA is its 4th, MEW its 6th; FireRed's box 1 has slot 22 free).
         Shot("trade", tw, th, td, trade()),
         Shot("trade-send", tw, th, td, trade { selA = pc(0, 21); selB = pc(0, 3) }),
+        // TRADE WITH: the other games, the ones of another generation greyed out with why (SaveEditorActivity.pickPartner).
+        Shot("trade-with", tw, th, td, {
+            val c: @Composable () -> Unit = {
+                com.pokedaisy.app.companion.ui.AppBackdrop()
+                val games = listOf("Pokémon Emerald" to null, "Pokémon LeafGreen" to null,
+                    "Pokémon HeartGold" to "Another generation: PAL PARK moves Pokémon from GBA to DS",
+                    "Pokémon Black" to "Another generation: these games can't trade")
+                com.pokedaisy.app.companion.ui.OptionSelector(
+                    "TRADE WITH", games.indices.toList(), -1, { games[it].first }, com.pokedaisy.app.companion.ui.rememberGbaTextMetrics(),
+                    onPick = {}, onDismiss = {}, enabled = { games[it].second == null }, subtitle = { games[it].second },
+                )
+            }
+            c
+        }),
         Shot("trade-evolve", tw, th, td, trade { selA = pc(0, 21); selB = pc(0, 3) }) { onNodeWithText("SEND").performClick() },
         Shot("trade-evolved", tw, th, td, trade { selA = pc(0, 21); selB = pc(0, 3) }) {
             onNodeWithText("SEND").performClick(); onNodeWithText("EVOLVE").performClick()
@@ -2683,6 +4223,10 @@ fun main(args: Array<String>) {
         // COLLECTION: the three made-up saves' Pokémon in one list; by level, one game, a search; a Pokémon's choices.
         Shot("collection", tw, th, td, collection()),
         Shot("collection-level", tw, th, td, collection { sort = com.pokedaisy.app.companion.data.save.SaveCollection.Sort.LEVEL }),
+        // VIEW: a grid of sprites (names hidden, then shown) and cards.
+        Shot("collection-grid", tw, th, td, collection { view = com.pokedaisy.app.companion.ui.CollectionView.GRID }),
+        Shot("collection-grid-names", tw, th, td, collection { view = com.pokedaisy.app.companion.ui.CollectionView.GRID }) { onNodeWithText("NAMES").performClick() },
+        Shot("collection-cards", tw, th, td, collection { view = com.pokedaisy.app.companion.ui.CollectionView.CARDS }),
         Shot("collection-search", tw, th, td, collection { query = "tr" }),
         Shot("collection-game", tw, th, td, collection()) { onNodeWithText("ALL GAMES").performClick() },
         Shot("collection-picked", tw, th, td, collection { picked = shown().first { it.palParkable } }),
@@ -2702,6 +4246,48 @@ fun main(args: Array<String>) {
         Shot("pc-boxes-missing-phone", 1080, 2400, 2.625f, pcBoxes(missing = true)) { onNodeWithText("TRAINER").performClick(); onNodeWithText("MISSING").performClick() },
         Shot("library-expand-intro", tw, th, td, activity(expandIntro = true) { LibraryActivity() }),
         Shot("library-battle-style", tw, th, td, activity(battleStyleIntro = true) { LibraryActivity() }),
+        // CUSTOMIZE's one-time ask after the update (Thor, RG DS, a phone upright; the second ask, without LATER).
+        Shot("library-customize-intro", tw, th, td, activity(customizeIntro = com.pokedaisy.app.companion.FirstLook.ASK_DUE) { LibraryActivity() }),
+        Shot("library-customize-intro-rgds", 640, 480, 1.5f, activity(customizeIntro = com.pokedaisy.app.companion.FirstLook.ASK_DUE) { LibraryActivity() }),
+        Shot("library-customize-intro-phone", 1080, 2400, 2.625f, activity(customizeIntro = com.pokedaisy.app.companion.FirstLook.ASK_DUE) { LibraryActivity() }),
+        Shot("library-customize-intro-again", tw, th, td, activity(customizeIntro = com.pokedaisy.app.companion.FirstLook.ASK_LATER) { LibraryActivity() }),
+        // The modern icons, every one as a tile and as a glyph.
+        Shot("modern-icons", 1240, 1080, 2.625f, { { ModernIconSheet() } }),
+        // CUSTOMIZE (docs/plans/customize-wizard.md): the wizard on the top screen, its preview on the bottom one (two screens),
+        // the two side by side (one screen sideways: the RP6, the RG DS) or stacked (a phone upright), FULL VIEW, the DONE list.
+        Shot("customize-view", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 0)),
+        Shot("customize-colors", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 1)),
+        Shot("customize-ingame", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 2)),
+        Shot("customize-text", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 3)),
+        Shot("customize-tabbar", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 5)),
+        Shot("customize-pictures", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 4)),
+        Shot("customize-home", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 6)),
+        Shot("customize-battle", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 7)),
+        Shot("customize-library", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 8)),
+        Shot("customize-done", tw, th, td, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.WIZARD_ONLY, 9) { w ->
+            com.pokedaisy.app.companion.ui.theme.DarkMode.set(com.pokedaisy.app.companion.ui.theme.DarkModeSetting.ON)
+            com.pokedaisy.app.companion.ui.theme.CustomLook.changeTabBar(place = com.pokedaisy.app.companion.ui.theme.TabBarPlace.LEFT)
+        }),
+        Shot("customize-bottom", 1240, 1080, 2.625f, customizeBottom(0)),
+        // LIBRARY's step: the library itself in small on the preview screen.
+        Shot("customize-bottom-library", 1240, 1080, 2.625f, customizeBottom(8)),
+        Shot("customize-bottom-tabbar", 1240, 1080, 2.625f, customizeBottom(5) {
+            com.pokedaisy.app.companion.ui.theme.CustomLook.changeTabBar(place = com.pokedaisy.app.companion.ui.theme.TabBarPlace.TOP)
+        }),
+        Shot("customize-side", 1920, 1080, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 1)),
+        Shot("customize-side-tabbar", 1920, 1080, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 5)),
+        Shot("customize-side-home", 1920, 1080, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 6) { w ->
+            w.pick(com.pokedaisy.app.companion.ui.WizardChoices.of(com.pokedaisy.app.companion.ui.WizardStep.HOME, w).first().choices.first { it.label == "MAP" })
+        }),
+        Shot("customize-side-battle", 1920, 1080, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 7)),
+        Shot("customize-side-full", 1920, 1080, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 0) { it.fullPreview = true }),
+        // MODERN picked once the screen is up (AppTheme reads VIEW from the store first, which keeps none here): the wizard and the
+        // preview change together.
+        Shot("customize-side-modern", 1920, 1080, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 5)) {
+            runOnIdle { com.pokedaisy.app.companion.ui.theme.AppViews.set(com.pokedaisy.app.companion.ui.theme.AppView.MODERN) }
+        },
+        Shot("customize-rgds", 640, 480, 1.5f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.SIDE, 1)),
+        Shot("customize-phone", 1080, 2400, 2.625f, customize(com.pokedaisy.app.companion.ui.CustomizeLayout.STACKED, 3)),
         // Picking GEN 5 closes it and saves the choice.
         Shot("library-battle-style-picked", tw, th, td, activity(battleStyleIntro = true) { LibraryActivity() }) {
             onNodeWithText("GEN 5").performClick()
@@ -2718,6 +4304,14 @@ fun main(args: Array<String>) {
         Shot("library-support-phone-side", 2400, 1080, 2.625f, activity { supportLibrary() }),
         Shot("library-support-4x3", 1280, 960, 2f, activity { supportLibrary() }),
         Shot("library-support-rgds", 640, 480, 1.5f, activity { supportLibrary() }),
+        // The RG DS's 640x480 top screen (r/PokeDaisy, 2026-11-21: the rail, header and rows didn't fit): the short library.
+        Shot("library-rgds", 640, 480, 1.5f, activity { platformLibrary(); LibraryActivity() }),
+        Shot("library-rgds-grid", 640, 480, 1.5f, activity { platformLibrary(); LibraryActivity() }) {
+            pickLibraryView("GRID")
+        },
+        Shot("library-rgds-tools", 640, 480, 1.5f, activity { platformLibrary(); LibraryActivity().apply { toolsOpen = true } }),
+        Shot("launcher-rgds", 640, 480, 1.5f, launcher(media = false, signedIn = false)),
+        Shot("launcher-rgds-rail", 640, 480, 1.5f, launcher(media = false, signedIn = false)) { pressKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT) },
         Shot("library-whats-new-phone", 1080, 2400, 2.625f, activity { whatsNewLibrary() }),
         Shot("library-whats-new-phone-side", 2400, 1080, 2.625f, activity { whatsNewLibrary() }),
         Shot("library-whats-new-4x3", 1280, 960, 2f, activity { whatsNewLibrary() }),
@@ -2732,6 +4326,14 @@ fun main(args: Array<String>) {
         }) {
             onNodeWithText("FOLD LAYOUT").performScrollTo()
         },
+        // HUD > LAYOUT on WINGS where it shows as another layout: the row says why.
+        *com.pokedaisy.app.companion.ui.WingsFit.entries.filter { it != com.pokedaisy.app.companion.ui.WingsFit.SHOWN }.map { fit ->
+            Shot("settings-hud-wings-${fit.name.lowercase().replace('_', '-')}", tw, th, td, activity {
+                Prefs(android.content.Context()).fieldHudStyle = com.pokedaisy.app.companion.FieldHudStyle(layout = com.pokedaisy.app.companion.FieldHudLayout.WINGS)
+                com.pokedaisy.app.companion.ui.FieldHudFit.wings = fit
+                SettingsActivity()
+            }) { onNodeWithText("HUD").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) }
+        }.toTypedArray(),
         // TOUCH CONTROLS: the page with its preview, on a phone both ways, and EDIT LAYOUT over the stand-in.
         Shot("settings-touch", tw, th, td, activity { SettingsActivity() }) {
             onNodeWithText("TOUCH CONTROLS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -2825,6 +4427,8 @@ fun main(args: Array<String>) {
             onNodeWithText("SPEED OPTIONS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         Shot("settings-hide-battle-menu", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("HIDE BATTLE MENU").performScrollTo() },
+        Shot("settings-map-opens-on", tw, th, td, activity { SettingsActivity() }) { onNodeWithText(com.pokedaisy.app.companion.i18n.tr("MAP OPENS ON")).performScrollTo() },
+        Shot("settings-map-opens-on-pick", tw, th, td, activity { SettingsActivity() }) { onNodeWithText(com.pokedaisy.app.companion.i18n.tr("MAP OPENS ON")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick) },
         Shot("settings-display", tw, th, td, activity { SettingsActivity() }) {
             onNodeWithText("DISPLAY OPTIONS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
@@ -2844,7 +4448,7 @@ fun main(args: Array<String>) {
             File(ctx.filesDir, "rom-folder-scan.tsv").writeText("$hack\t1\t1700000000000\t0\n")
             LibraryActivity().apply { unsupportedRoms = setOf(hack) }
         }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
         },
         // A game on the blocked list (BlockedGames): a black BLOCKED tag, in the list and the grid.
         Shot("library-tag-blocked", tw, th * 2, td, activity {
@@ -2859,7 +4463,7 @@ fun main(args: Array<String>) {
             File(ctx.filesDir, "rom-folder-scan.tsv").writeText("$hack\t1\t1700000000000\t0\n")
             LibraryActivity().apply { blockedRoms = setOf(hack) }
         }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
         },
         // Games added in the last day (not by setup): a green NEW tag, in the list and the grid; SORT BY,
         // and the library by DATE ADDED (newest first).
@@ -2869,7 +4473,7 @@ fun main(args: Array<String>) {
             Prefs(android.content.Context()).librarySort = com.pokedaisy.app.LibrarySort.DATE_ADDED.id
             LibraryActivity()
         }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
         },
         Shot("library-sort", tw, th, td, activity { LibraryActivity().also { datedLibrary() } }) {
             onNodeWithContentDescription("Sort").performClick()
@@ -2892,7 +4496,7 @@ fun main(args: Array<String>) {
         // list row opens its menu like a grid tile's (ADD TO / REMOVE FROM FAVORITES on top).
         Shot("library-favorites", tw, th, td, activity { favoriteLibrary(); LibraryActivity() }),
         Shot("library-favorites-grid", tw, th * 2, td, activity { favoriteLibrary(); LibraryActivity() }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
         },
         Shot("library-list-menu", tw, th, td, activity { favoriteLibrary(); LibraryActivity() }) {
             onAllNodesWithText("Pokémon Radical Red")[0].performSemanticsAction(SemanticsActions.OnLongClick)
@@ -2901,22 +4505,28 @@ fun main(args: Array<String>) {
         Shot("library-list-menu-phone", 1080, 2400, 2.625f, activity { favoriteLibrary(); LibraryActivity() }) {
             onAllNodesWithText("Pokémon Radical Red")[0].performSemanticsAction(SemanticsActions.OnLongClick)
         },
+        // A tap's read still going (INFO, RESTORE BACKUP, SET COVER): the loader's window over the library.
+        Shot("library-loading", tw, th, td, activity { favoriteLibrary(); LibraryActivity().apply { working = 1 } }) {
+            mainClock.advanceTimeBy(600)
+        },
         // D-pad focus on a row: the orange ring around it, the row's own size and place unchanged.
         Shot("library-list-focus", tw, th, td, activity { favoriteLibrary(); LibraryActivity() }) {
             onAllNodesWithText("Pokémon Radical Red")[0].performSemanticsAction(SemanticsActions.RequestFocus)
         },
         Shot("library-grid-focus", tw, th * 2, td, activity { favoriteLibrary(); LibraryActivity() }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
             mainClock.advanceTimeBy(500)
             onAllNodesWithText("Pokémon Radical Red")[0].performSemanticsAction(SemanticsActions.RequestFocus)
         },
         // A phone held upright (1080x2400 @ 2.625, a Pixel 6): the library before a game opens.
         Shot("library-list-phone", 1080, 2400, 2.625f, activity { LibraryActivity() }),
         Shot("library-grid-phone", 1080, 2400, 2.625f, activity { LibraryActivity() }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
         },
         // The one-time "send crash reports?" ask (CrashReports.shouldAsk).
         Shot("library-crash-ask", tw, th, td, activity { LibraryActivity().apply { crashAsk = true } }),
+        // RAOfflineProxy's one-time "use it?" (RaOfflineProxy.shouldAsk: its proxy runs, no choice yet).
+        Shot("library-ra-proxy-ask", tw, th, td, activity { LibraryActivity().apply { raProxyAsk = true } }),
         // Settings' APP group, CRASH REPORTS included.
         // Opened: D-pad focus on the first setting, not the search box.
         Shot("settings-home-focus", tw, th, td, activity { SettingsActivity() }),
@@ -2928,12 +4538,34 @@ fun main(args: Array<String>) {
             Prefs(android.content.Context()).dsCore = com.pokedaisy.app.companion.DsCore.DSPERATE
             SettingsActivity()
         }) { onNodeWithText("DS CPU BOOST").performScrollTo() },
+        // DS 60 FPS on
+        Shot("settings-ds-smooth", tw, th, td, activity {
+            Prefs(android.content.Context()).dsSmooth = true
+            SettingsActivity()
+        }) { onNodeWithText("DS 60 FPS").performScrollTo() },
+        // BATTLE ZOOM at 1.5x, and its pick-list
+        Shot("settings-battle-zoom", tw, th, td, activity {
+            Prefs(android.content.Context()).battleZoom = 150
+            SettingsActivity()
+        }) { onNodeWithText("BATTLE ZOOM").performScrollTo() },
+        Shot("settings-battle-zoom-pick", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("BATTLE ZOOM").performScrollTo().performClick()
+        },
         Shot("library-grid", tw, th, td, activity { LibraryActivity() }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
+        },
+        // R3's sizes (LibrarySizes): the grid 7 across, the list a size up and a size down, SPOTLIGHT 4 across.
+        Shot("library-grid-r3", tw, th, td, activity { Prefs(android.content.Context()).librarySizes = "1:2"; LibraryActivity() }) {
+            pickLibraryView("GRID")
+        },
+        Shot("library-list-r3", tw, th, td, activity { Prefs(android.content.Context()).librarySizes = "0:1"; LibraryActivity() }),
+        Shot("library-list-r3-small", tw, th, td, activity { Prefs(android.content.Context()).librarySizes = "0:-1"; LibraryActivity() }),
+        Shot("library-spotlight-r3", tw, th, td, activity { platformLibrary(); Prefs(android.content.Context()).librarySizes = "4:-1"; LibraryActivity() }) {
+            pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800)
         },
         // Long-pressing a library tile opens its options. Taller than the screen so the first row of tiles is whole.
         Shot("library-grid-menu", tw, th * 2, td, activity { LibraryActivity() }) {
-            onNodeWithContentDescription("Toggle view").performClick()
+            pickLibraryView("GRID")
             mainClock.advanceTimeBy(500) // lay the grid out before looking for its tiles
             onAllNodesWithText("Pokémon Emerald")[0].performSemanticsAction(SemanticsActions.OnLongClick)
         },
@@ -2941,14 +4573,14 @@ fun main(args: Array<String>) {
         Shot("library-info", tw, th, td, activity {
             LibraryActivity().apply {
                 val ctx = android.content.Context()
-                gameInfo = com.pokedaisy.app.GameInfo.read(ctx, Prefs(ctx), File(ctx.filesDir, "roms/firered-hack.gba"), hashes = true)
+                gameInfo = com.pokedaisy.app.AndroidGameInfo.read(ctx, Prefs(ctx), File(ctx.filesDir, "roms/firered-hack.gba"), hashes = true)
             }
         }),
         // A ROM the app doesn't know: INFO's PICK A GAME, tapped (every config of its base game, AUTO, NONE OF THESE).
         Shot("library-info-pick", tw, th, td, activity {
             LibraryActivity().apply {
                 val ctx = android.content.Context()
-                val info = com.pokedaisy.app.GameInfo.read(ctx, Prefs(ctx), File(ctx.filesDir, "roms/firered-hack.gba"), hashes = true)
+                val info = com.pokedaisy.app.AndroidGameInfo.read(ctx, Prefs(ctx), File(ctx.filesDir, "roms/firered-hack.gba"), hashes = true)
                 gameInfo = com.pokedaisy.app.GameInfo(
                     info.title, info.sections, supportUrl = "https://example.invalid",
                     gamePick = com.pokedaisy.app.GameInfo.GamePick("0123456789abcdef0123456789abcdef01234567", "BPEE", "SOULGOLD_V1_2"),
@@ -2968,6 +4600,13 @@ fun main(args: Array<String>) {
         Shot("library-update", tw, th, td, activity {
             LibraryActivity().apply { updates.release = fakeRelease() }
         }),
+        // An encrypted DS dump's warning before it would start on a white screen.
+        Shot("library-encrypted-ds", tw, th, td, activity {
+            LibraryActivity().apply { encryptedDs = java.io.File("Pokemon - White Version (USA, Europe) (NDSi Enhanced).nds") }
+        }),
+        Shot("library-encrypted-ds-rgds", 640, 480, 1.5f, activity {
+            LibraryActivity().apply { encryptedDs = java.io.File("game.nds") }
+        }),
         Shot("library-update-downloading", tw, th, td, activity {
             LibraryActivity().apply { updates.release = fakeRelease(); updates.progress = 0.45f }
         }),
@@ -2978,24 +4617,44 @@ fun main(args: Array<String>) {
             }
         }),
         // PATCH A ROM: found and ready, patching, done (a hack the companion may read as its base game), and not found.
-        Shot("library-patch-ready", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("ready") } }),
-        Shot("library-patch-patching", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("patching") } }),
-        Shot("library-patch-done", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("done") } }),
-        Shot("library-patch-done-unsupported", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("unsupported") } }),
-        Shot("library-patch-not-found", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("notfound") } }),
-        Shot("library-patch-not-found-unknown", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("unknown") } }),
-        Shot("library-patch-looking", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("looking") } }),
-        Shot("library-patch-failed", tw, th, td, activity { LibraryActivity().apply { patcher.step = fakePatch("failed") } }),
-        // TOOLS > SPRITE PACK's window: loaded (everything new, some refused), nothing new, and a file that isn't one.
-        Shot("library-sprite-pack-done", tw, th, td, activity { LibraryActivity().apply { spritePack.step = SpritePackFlow.Step.Done(
-            com.pokedaisy.app.companion.data.SpritePack.Result("2026-11-15", com.pokedaisy.app.companion.data.LookChar.entries,
-                com.pokedaisy.app.companion.data.TextLook.STYLES, 386, added = 1676, kept = 0, refused = 2)) } }),
-        Shot("library-sprite-pack-nothing-new", tw, th, td, activity { LibraryActivity().apply { spritePack.step = SpritePackFlow.Step.Done(
-            com.pokedaisy.app.companion.data.SpritePack.Result("2026-11-15", emptyList(), emptyList(), 0, added = 0, kept = 1676, refused = 0)) } }),
-        Shot("library-sprite-pack-failed", tw, th, td, activity { LibraryActivity().apply { spritePack.step = SpritePackFlow.Step.Failed("This file isn't a sprite pack.") } }),
-        Shot("library-sprite-pack-phone", 1080, 2400, 2.625f, activity { LibraryActivity().apply { spritePack.step = SpritePackFlow.Step.Done(
-            com.pokedaisy.app.companion.data.SpritePack.Result("2026-11-15", com.pokedaisy.app.companion.data.LookChar.entries,
-                com.pokedaisy.app.companion.data.TextLook.STYLES, 386, added = 1676, kept = 0, refused = 2)) } }),
+        Shot("library-patch-ready", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("ready") } }),
+        Shot("library-patch-ready-phone", 1080, 2400, 2.625f, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("ready") } }),
+        Shot("library-patch-patching", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("patching") } }),
+        Shot("library-patch-done", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("done") } }),
+        Shot("library-patch-done-unsupported", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("unsupported") } }),
+        Shot("library-patch-not-found", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("notfound") } }),
+        Shot("library-patch-not-found-unknown", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("unknown") } }),
+        Shot("library-patch-looking", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("looking") } }),
+        // RANDOMIZE's wizard: GAME (all three platforms: the platform, then its games), STYLE, CUSTOM's pages, READY;
+        // then randomizing, done, and no game to take.
+        Shot("library-randomize-platforms", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("platforms", null) } }),
+        Shot("library-randomize-games", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", null) } }),
+        Shot("library-randomize-style", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.STYLE) } }),
+        Shot("library-randomize-style-phone", 1080, 2400, 2.625f, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.STYLE) } }),
+        Shot("library-randomize-pokemon", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.POKEMON) } }),
+        Shot("library-randomize-wild-page", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.WILD) } }),
+        Shot("library-randomize-wild-types", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.WILD) } }) {
+            onNodeWithText("WILD TYPES").performClick()
+        },
+        Shot("library-randomize-rules", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.RULES) } }),
+        Shot("library-randomize-trainers", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.TRAINERS) } }),
+        Shot("library-randomize-items", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.ITEMS) } }),
+        Shot("library-randomize-extras", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.EXTRAS) } }),
+        Shot("library-randomize-moves", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.MOVES) } }),
+        Shot("library-randomize-ready", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.READY) } }),
+        Shot("library-randomize-ready-phone", 1080, 2400, 2.625f, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.READY) } }),
+        Shot("library-randomize-ready-chaos", tw, th, td, activity { LibraryActivity().apply { randomizer.wizard("ready", com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.READY, com.pokedaisy.app.companion.ui.RomRandomizeFlow.Style.CHAOS) } }),
+        Shot("library-randomize-making", tw, th, td, activity { LibraryActivity().apply { randomizer.step = fakeRandomize("making") } }),
+        Shot("library-randomize-done", tw, th, td, activity { LibraryActivity().apply { randomizer.step = fakeRandomize("done") } }),
+        Shot("library-randomize-not-found", tw, th, td, activity { LibraryActivity().apply { randomizer.step = fakeRandomize("notfound") } }),
+        Shot("library-patch-failed", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("failed") } }),
+        // An .xdelta patch: its base matched block by block, and the closest ROM named when none fits.
+        Shot("library-patch-xdelta-ready", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("xdelta") } }),
+        Shot("library-patch-xdelta-not-found", tw, th, td, activity { LibraryActivity().apply { patcher.flow.step = fakePatch("xdelta-notfound") } }),
+        // A 3DS game's TEXTURE PACK window: none yet, one in use, one being unpacked.
+        Shot("library-texture-pack-none", tw, th, td, activity { LibraryActivity().apply { texturePack = com.pokedaisy.app.companion.ui.TexturePackView("Daisy Quest 3D", null) } }),
+        Shot("library-texture-pack", tw, th, td, activity { LibraryActivity().apply { texturePack = com.pokedaisy.app.companion.ui.TexturePackView("Daisy Quest 3D", 2057, 62L shl 20, "a fan", "1.0.0") } }),
+        Shot("library-texture-pack-working", tw, th, td, activity { LibraryActivity().apply { texturePack = com.pokedaisy.app.companion.ui.TexturePackView("Daisy Quest 3D", null, working = 0.4f) } }),
         // REPLACE COVER: a known game's icons, a search's game list, and no API key.
         Shot("library-cover-picker", tw, th, td, activity {
             LibraryActivity().apply { coverPickerFor = File("firered-hack.gba"); coverSourceOverride = FakeCoverSource(known = true) }
@@ -3014,24 +4673,26 @@ fun main(args: Array<String>) {
             LibraryActivity().apply { coverPickerFor = File("firered-hack.gba") }
         }),
         // First-time setup: each step, before and after its folder is picked.
-        Shot("setup-roms", tw, th, td, activity { LibraryActivity().apply { setup = SetupState() } }),
-        Shot("setup-roms-from-settings", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { fromSettings = true } } }),
-        Shot("setup-roms-noaccess", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { hasAccess = false } } }),
+        Shot("setup-restore", tw, th, td, activity { LibraryActivity().apply { setup = SetupState() } }),
+        Shot("setup-roms", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { step = SetupState.Step.ROMS } } }),
+        Shot("setup-roms-from-settings", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { fromSettings = true; step = SetupState.Step.ROMS } } }),
+        Shot("setup-roms-noaccess", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { hasAccess = false; step = SetupState.Step.ROMS } } }),
         Shot("setup-roms-scanning", tw, th, td, activity {
             LibraryActivity().apply {
-                setup = SetupState().apply { romsFolders = listOf("/storage/XXXX-XXXX/ROMs/GBA", "/storage/XXXX-XXXX/ROMs/NDS"); scanning = true; checked = 14; toCheck = 41 }
+                setup = SetupState().apply { step = SetupState.Step.ROMS; romsFolders = listOf("/storage/XXXX-XXXX/ROMs/GBA", "/storage/XXXX-XXXX/ROMs/NDS"); scanning = true; checked = 14; toCheck = 41 }
             }
         }),
         Shot("setup-roms-found", tw, th, td, activity {
             LibraryActivity().apply {
                 setup = SetupState().apply {
+                    step = SetupState.Step.ROMS
                     romsFolders = listOf("/storage/XXXX-XXXX/ROMs/GBA", "/storage/emulated/0/ROMs/GBC")
                     found = listOf("Pokémon FireRed", "Pokémon Emerald", "Pokémon Unbound", "Pokémon Radical Red", "Pokemon Emerald Imperium")
                 }
             }
         }),
         Shot("setup-roms-none", tw, th, td, activity {
-            LibraryActivity().apply { setup = SetupState().apply { romsFolders = listOf("/storage/emulated/0/Download"); found = emptyList() } }
+            LibraryActivity().apply { setup = SetupState().apply { step = SetupState.Step.ROMS; romsFolders = listOf("/storage/emulated/0/Download"); found = emptyList() } }
         }),
         Shot("setup-saves", tw, th, td, activity {
             LibraryActivity().apply {
@@ -3046,6 +4707,8 @@ fun main(args: Array<String>) {
             }
         }),
         Shot("setup-saves-none", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { step = SetupState.Step.SAVES } } }),
+        // MAKE IT YOURS: the last step, CUSTOMIZE offered to a new player.
+        Shot("setup-look", tw, th, td, activity { LibraryActivity().apply { setup = SetupState().apply { step = SetupState.Step.LOOK } } }),
         Shot("setup-buttons", tw, th, td, activity {
             LibraryActivity().apply {
                 setup = SetupState().apply {
@@ -3185,6 +4848,7 @@ fun main(args: Array<String>) {
         Shot("settings-tab", tw, th, td, activity { SettingsActivity().apply { intent.putExtra(SettingsActivity.EXTRA_TAB, true).putExtra(SettingsActivity.EXTRA_TOOLS_NEW, true) } }),
         // The Thor's top screen is 2.3 dense (369 dpi): the pixel font is wider in dp there, and SETTINGS once cut short.
         Shot("settings-tab-thor", 1920, 1080, 2.30625f, activity { SettingsActivity().apply { intent.putExtra(SettingsActivity.EXTRA_TAB, true) } }),
+        Shot("settings-tab-rgds", 640, 480, 1.5f, activity { SettingsActivity().apply { intent.putExtra(SettingsActivity.EXTRA_TAB, true).putExtra(SettingsActivity.EXTRA_TOOLS_NEW, true) } }),
         Shot("settings-tab-phone", 1080, 2400, 2.625f, activity { SettingsActivity().apply { intent.putExtra(SettingsActivity.EXTRA_TAB, true) } }),
         Shot("settings-volume-popup", tw, th, td, activity { SettingsActivity() }) {
             onNodeWithText("GAME VOLUME").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -3279,13 +4943,32 @@ fun main(args: Array<String>) {
             onNodeWithText("HIDDEN GAMES").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         Shot("library-hidden", tw, th, td, activity { withHidden { LibraryActivity() } }),
+        // GAME KITS: the page, a kit's window, and the notice before the first one is added.
+        Shot("settings-game-kits", tw, th, td, activity { withKits { SettingsActivity() } }) {
+            onNodeWithText("GAME KITS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("settings-game-kits-kit", tw, th, td, activity { withKits { SettingsActivity() } }) {
+            onNodeWithText("GAME KITS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("Emberlight").performClick()
+        },
+        Shot("settings-game-kits-official", tw, th, td, activity { withKits { SettingsActivity() } }) {
+            onNodeWithText("GAME KITS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("Starfall Version").performClick()
+        },
+        Shot("settings-game-kits-notice", tw, th, td, activity { withKits { SettingsActivity() } }) {
+            onNodeWithText("GAME KITS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("ADD A GAME KIT").performClick()
+        },
         // ASPECT's picker: the drawn stand-in (no savestates), then a real frame with the status bar.
         Shot("settings-aspect", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("ASPECT").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) },
         Shot("settings-aspect-stretch", tw, th, td, activity { withAspect(com.pokedaisy.app.companion.GameAspect.STRETCH) { SettingsActivity() } }) {
             onNodeWithText("AUTO ZOOM IN").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
         Shot("settings-aspect-wide", tw, th, td, activity { withAspect(com.pokedaisy.app.companion.GameAspect.WIDE) { SettingsActivity() } }) {
-            onNodeWithText("AUTO ZOOM IN").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("AUTO ZOOM: TEXT / SIGNS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("settings-autozoom-rows", tw, th, td, activity { withAspect(com.pokedaisy.app.companion.GameAspect.WIDE) { SettingsActivity() } }) {
+            onNodeWithText("AUTO ZOOM: TITLE / OTHER").performScrollTo()
         },
         Shot("settings-shaders", tw, th, td, activity { SettingsActivity() }) {
             onNodeWithText("DISPLAY OPTIONS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); onNodeWithText("SHADERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -3295,6 +4978,9 @@ fun main(args: Array<String>) {
             onNodeWithText("FILTER").performClick()
         },
         Shot("settings-swap", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("SWAP SCREENS").performScrollTo() },
+        Shot("settings-companion-button", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("COMPANION BUTTON").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
         // OVERLAY: its page with one import (DAISY picked), then REMOVE's mode.
         Shot("settings-overlay", tw, th, td, activity { withOverlays { SettingsActivity() } }) {
             onNodeWithText("DISPLAY OPTIONS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); onNodeWithText("OVERLAY").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -3320,6 +5006,95 @@ fun main(args: Array<String>) {
         Shot("overlay-imported", tw, th, 1f, overlayView(OverlayChoice.Imported("wood-frame"), tw, th)),
         Shot("overlay-imported-stretch", tw, th, 1f, overlayView(OverlayChoice.Imported("wood-frame"), tw, th, stretch = true)),
         Shot("settings-theme", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("THEME").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) },
+        // FONT TYPE's pick-list (each name in its own letters) and FONT SIZE's.
+        Shot("settings-font-type", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("FONT TYPE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) },
+        Shot("settings-font-size", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("FONT SIZE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) },
+        // FONT SIZE > MORE SIZES: its slider pop-up.
+        Shot("settings-font-more", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("FONT SIZE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("MORE SIZES").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // MY LOOK: empty, then with two themes and a font added and a picture behind the app (MIDNIGHT and the font worn).
+        Shot("settings-my-look", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("MY LOOK").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("settings-my-look-added", tw, th, td, activity { withMyLook(picture = true); SettingsActivity() }) {
+            onNodeWithText("MY LOOK").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("settings-theme-custom", tw, th, td, activity { withMyLook(wearTheme = true); SettingsActivity() }) {
+            onNodeWithText("THEME").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("settings-font-custom", tw, th, td, activity { withMyLook(wearFont = true); SettingsActivity() }) {
+            onNodeWithText("FONT TYPE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("library-my-look", tw, th, td, activity { withMyLook(picture = true, wearTheme = true); LibraryActivity() }),
+        // MENU BAR: GAMES / TOOLS / SETTINGS down the right, along the top compact; Settings' HOME with it on the right.
+        Shot("library-menu-right", tw, th, td, activity { com.pokedaisy.app.companion.ui.theme.CustomLook.changeMenuBar(com.pokedaisy.app.companion.ui.theme.MenuBarPlace.RIGHT); LibraryActivity() }),
+        Shot("library-menu-top-compact", tw, th, td, activity { com.pokedaisy.app.companion.ui.theme.CustomLook.changeMenuBar(com.pokedaisy.app.companion.ui.theme.MenuBarPlace.TOP, com.pokedaisy.app.companion.ui.theme.MenuBarSize.COMPACT); LibraryActivity() }),
+        Shot("library-menu-compact-modern", tw, th, td, activity {
+            com.pokedaisy.app.companion.ui.theme.CustomLook.changeMenuBar(size = com.pokedaisy.app.companion.ui.theme.MenuBarSize.COMPACT)
+            com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN; LibraryActivity()
+        }),
+        // A theme of two colours with its own text colour (EDIT THEME's TEXT COLOR / SECOND COLOR), worn on Settings.
+        Shot("settings-theme-two-colors", tw, th, td, activity {
+            val t = com.pokedaisy.app.companion.ui.theme.ThemeFiles.import(mapOf("theme.json" to
+                """{ "name": "SUNSET", "color": "#8A4FD0", "secondColor": "#E8743C", "textColor": "#1F2E5C" }""".encodeToByteArray()))
+            com.pokedaisy.app.companion.ui.theme.pickTheme(t)
+            SettingsActivity()
+        }),
+        // LIBRARY VIEW: its pick-list, then the three immersive views (CARTRIDGES, CAROUSEL, SPOTLIGHT), RETRO and MODERN.
+        Shot("library-view-pick", tw, th, td, activity { platformLibrary(); LibraryActivity() }) {
+            onNodeWithContentDescription("Library view").performClick()
+        },
+        Shot("library-cartridges", tw, th, td, activity { platformLibrary(); LibraryActivity() }) { pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800) },
+        Shot("library-carousel", tw, th, td, activity { platformLibrary(); LibraryActivity() }) { pickLibraryView("CAROUSEL"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight", tw, th, td, activity { platformLibrary(); LibraryActivity() }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        Shot("library-cartridges-modern", tw, th, td, activity { platformLibrary(); com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN; LibraryActivity() }) {
+            pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800)
+        },
+        Shot("library-spotlight-modern", tw, th, td, activity { platformLibrary(); com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN; LibraryActivity() }) {
+            pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800)
+        },
+        Shot("library-cartridges-phone", 1080, 2400, 2.625f, activity { platformLibrary(); LibraryActivity() }) { pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800) },
+        // The same with covers of every shape and ScreenScraper's (stand-in) fanart behind the game in front.
+        Shot("library-carousel-art-square", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c, 480 to 480); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CAROUSEL"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight-art-square", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c, 480 to 480); withScreenScraper { LibraryActivity() } }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        // The D-pad starts on the games as the library opens, and on the first one after a new order.
+        Shot("library-focus-open", tw, th, td, activity { platformLibrary(); LibraryActivity() }) {
+            pickLibraryView("LIST"); runOnIdle { (lastActivity as LibraryActivity).onWindowFocusChanged(true) }; mainClock.advanceTimeBy(300)
+        },
+        Shot("library-focus-grid", tw, th, td, activity { platformLibrary(); LibraryActivity() }) {
+            runOnIdle { (lastActivity as LibraryActivity).onWindowFocusChanged(true) }; pickLibraryView("GRID"); mainClock.advanceTimeBy(300)
+        },
+        Shot("library-cartridges-art-square", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c, 480 to 480); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800) },
+        Shot("library-grid-art", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("GRID"); mainClock.advanceTimeBy(800) },
+        Shot("library-cartridges-art", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800) },
+        Shot("library-carousel-art", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CAROUSEL"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight-art", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight-art-modern", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN; withScreenScraper { LibraryActivity() } }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        Shot("library-carousel-art-modern", tw, th, td, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN; withScreenScraper { LibraryActivity() } }) { pickLibraryView("CAROUSEL"); mainClock.advanceTimeBy(800) },
+        Shot("library-cartridges-art-phone", 1080, 2400, 2.625f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800) },
+        Shot("library-carousel-art-phone", 1080, 2400, 2.625f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CAROUSEL"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight-art-short", 1280, 720, 2f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight-art-rgds", 640, 480, 1.5f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        Shot("library-carousel-art-short", 1280, 720, 2f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CAROUSEL"); mainClock.advanceTimeBy(800) },
+        Shot("library-cartridges-art-short", 1280, 720, 2f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("CARTRIDGES"); mainClock.advanceTimeBy(800) },
+        Shot("library-spotlight-art-phone", 1080, 2400, 2.625f, activity { platformLibrary(); val c = android.content.Context(); fakeMedia(c); fakeCovers(c); withScreenScraper { LibraryActivity() } }) { pickLibraryView("SPOTLIGHT"); mainClock.advanceTimeBy(800) },
+        // MY LOOK > a theme's page (EDIT THEME), made with CREATE A THEME.
+        Shot("settings-theme-edit", tw, th, td, activity { withMyLook(); SettingsActivity() }) {
+            onNodeWithText("MY LOOK").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("CREATE A THEME").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        Shot("settings-theme-edit-files", tw, th, td, activity { withMyLook(); SettingsActivity() }) {
+            onNodeWithText("MY LOOK").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("CREATE A THEME").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("EXPORT").performScrollTo()
+        },
+        Shot("settings-my-look-bars", tw, th, td, activity { withMyLook(); SettingsActivity() }) {
+            onNodeWithText("MY LOOK").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("RIGHT BAR").performScrollTo()
+        },
+        Shot("library-my-look-modern", tw, th, td, activity { withMyLook(picture = true); com.pokedaisy.app.companion.ui.theme.AppViews.override = com.pokedaisy.app.companion.ui.theme.AppView.MODERN; LibraryActivity() }),
         // THEME: a few themes on the Library and Settings (the rest with -Ptheme), and a limited-time one's popup.
         Shot("library-theme-cherry", tw, th, td, activity { themedLibrary("CHERRY") }),
         Shot("library-theme-rainbow", tw, th, td, activity { themedLibrary("RAINBOW") }),
@@ -3332,6 +5107,7 @@ fun main(args: Array<String>) {
         },
         Shot("library-seasonal-popup", tw, th, td, activity { seasonalLibrary("HALLOWEEN") }),
         Shot("library-seasonal-popup-phone", 1080, 2400, 2.625f, activity { seasonalLibrary("LUNAR NEW YEAR") }),
+        Shot("library-seasonal-popup-christmas", tw, th, td, activity { seasonalLibrary("CHRISTMAS") }),
         Shot("library-seasonal-popup-rgds", 640, 480, 1.5f, activity { seasonalLibrary("ST. PATRICK'S DAY") }),
         Shot("settings-hotkeys", tw, th, td, activity { SettingsActivity() }) { onNodeWithText("HOTKEYS").performScrollTo().performClick() },
         // A hotkey waiting for keys: CLEAR (unbind) / CANCEL over the list.
@@ -3410,6 +5186,14 @@ fun main(args: Array<String>) {
             waitForIdle()
             onNodeWithText("GAME SAVES").performSemanticsAction(SemanticsActions.OnClick)
         },
+        // The player's own folder picked: the line on a DS game's save beside its file.
+        Shot("settings-folders-saves-picked", tw, th, td, activity {
+            SettingsActivity().also { Prefs(it).savesDirOverride = "/storage/emulated/0/Saves" }
+        }) {
+            onNodeWithText("FOLDERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("GAME SAVES").performSemanticsAction(SemanticsActions.OnClick)
+        },
         Shot("settings-folders-also", tw, th, td, activity { SettingsActivity() }) {
             onNodeWithText("FOLDERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
@@ -3428,6 +5212,52 @@ fun main(args: Array<String>) {
             onNodeWithText("FOLDERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
             onNodeWithText("SAVE BACKUPS").performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // FOLDERS > SAVE STATES: every game's states with its newest picture, then one game's, then a picture large.
+        Shot("settings-folders-states", tw, th, td, activity { previewStates(); SettingsActivity() }) {
+            onNodeWithText("FOLDERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("SAVE STATES").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle(); Thread.sleep(300); waitForIdle()
+        },
+        Shot("settings-folders-states-game", tw, th, td, activity { previewStates(); SettingsActivity() }) {
+            onNodeWithText("FOLDERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("SAVE STATES").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle(); Thread.sleep(300); waitForIdle()
+            onNodeWithText("Pokémon Emerald").performScrollTo().performClick()
+            waitForIdle(); Thread.sleep(300); waitForIdle()
+        },
+        Shot("settings-folders-states-preview", tw, th, td, activity { previewStates(); SettingsActivity() }) {
+            onNodeWithText("FOLDERS").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("SAVE STATES").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle(); Thread.sleep(300); waitForIdle()
+            onNodeWithText("Pokémon Emerald").performScrollTo().performClick()
+            waitForIdle(); Thread.sleep(300); waitForIdle()
+            onNodeWithText("SLOT 1").performScrollTo().performClick()
+            waitForIdle(); Thread.sleep(300); waitForIdle()
+        },
+        // APP > SETTINGS FILE.
+        Shot("settings-file", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("SETTINGS FILE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        },
+        // APP > SEND A BUG REPORT: the form, what's sent, and the code after SEND.
+        Shot("settings-bug-report", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("SEND A BUG REPORT").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+        },
+        Shot("settings-bug-report-preview", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("SEND A BUG REPORT").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("WHAT'S SENT").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+        },
+        Shot("settings-bug-report-sent", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("SEND A BUG REPORT").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("SEND").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
         },
         // CHEATS from the hub (no cheats yet), then as a game's library menu opens it.
         Shot("settings-cheats-empty", tw, th, td, activity { SettingsActivity() }) {
@@ -3461,6 +5291,68 @@ fun main(args: Array<String>) {
         Shot("settings-retroachievements", tw, th, td, activity { SettingsActivity() }) {
             onNodeWithText("RetroAchievements").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         },
+        // CLOUD SYNC (hidden): signed out, the code page, then signed in over an in-memory cloud (FakeCloud.preview, no network).
+        Shot("settings-cloud", tw, th, td, activity { cloudSettings(signedIn = false) }) { openCloud() },
+        // The library's CLOUD tab (the rail's CLOUD lit, CLOUD SYNC's pages beside it).
+        Shot("settings-cloud-tab", tw, th, td, activity {
+            com.pokedaisy.app.companion.ui.LibrarySection.cloudShown = true
+            cloudSettings(signedIn = true).apply { intent.putExtra(SettingsActivity.EXTRA_TAB, true).putExtra(SettingsActivity.EXTRA_SCREEN, SettingsActivity.SCREEN_CLOUD) }
+        }),
+        Shot("settings-cloud-code", tw, th, td, activity { cloudSettings(signedIn = false) }) {
+            openCloud()
+            runOnIdle {
+                (lastActivity as SettingsActivity).cloud.previewCode(
+                    com.pokedaisy.app.cloud.LinkTicket("K7QF-2M9X", "s", "https://pokedaisy.com/link/#K7QF-2M9X", Long.MAX_VALUE),
+                )
+            }
+        },
+        Shot("settings-cloud-code-full", tw, th, td, activity { cloudSettings(signedIn = false) }) {
+            openCloud()
+            runOnIdle {
+                (lastActivity as SettingsActivity).cloud.previewCode(
+                    com.pokedaisy.app.cloud.LinkTicket("K7QF-2M9X", "s", "https://pokedaisy.com/link/#K7QF-2M9X", Long.MAX_VALUE), full = true,
+                )
+            }
+        },
+        Shot("settings-cloud-signedin", tw, th, td, activity { cloudSettings(signedIn = true) }) { openCloud() },
+        Shot("settings-cloud-firstsync", tw, th, td, activity { cloudSettings(signedIn = true, firstSyncDone = false) }) { openCloud() },
+        Shot("settings-cloud-saves", tw, th, td, activity { cloudSettings(signedIn = true) }) { openCloud(); cloudRow("CLOUD SAVES") },
+        Shot("settings-cloud-game", tw, th, td, activity { cloudSettings(signedIn = true) }) { openCloud(); cloudRow("CLOUD SAVES"); cloudRow("FireRed") },
+        Shot("settings-cloud-devices", tw, th, td, activity { cloudSettings(signedIn = true) }) {
+            openCloud()
+            // DEVICES is the group's title and its row: the row is the second.
+            onAllNodesWithText(com.pokedaisy.app.companion.i18n.tr("DEVICES"))[1].performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            com.pokedaisy.app.cloud.Cloud.settle(); waitForIdle(); com.pokedaisy.app.cloud.Cloud.settle(); waitForIdle()
+        },
+        // COVERS (and ACHIEVEMENTS / MOBILE DATA) under the account's numbers.
+        Shot("settings-cloud-covers", tw, th, td, activity { cloudSettings(signedIn = true) }) {
+            openCloud()
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("MOBILE DATA")).performScrollTo()
+            com.pokedaisy.app.cloud.Cloud.settle(); waitForIdle()
+        },
+        Shot("settings-cloud-settings", tw, th, td, activity { cloudSettings(signedIn = true) }) {
+            openCloud()
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("USE CLOUD SETTINGS")).performScrollTo()
+            com.pokedaisy.app.cloud.Cloud.settle(); waitForIdle()
+        },
+        Shot("settings-cloud-settings-use", tw, th, td, activity { cloudSettings(signedIn = true, settingsFrom = "Retroid Pocket 6") }) {
+            openCloud()
+            onNodeWithText(com.pokedaisy.app.companion.i18n.tr("USE CLOUD SETTINGS")).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            com.pokedaisy.app.cloud.Cloud.settle(); waitForIdle()
+        },
+        Shot("settings-cloud-friends", tw, th, td, activity { cloudSettings(signedIn = true, friends = true) }) {
+            openCloud(); friendsRow()
+        },
+        Shot("settings-cloud-friend", tw, th, td, activity { cloudSettings(signedIn = true, friends = true) }) {
+            openCloud(); friendsRow(); cloudRow("Misty")
+        },
+        Shot("cloud-conflict", tw, th, td, { { cloudConflictShot() } }),
+        Shot("cloud-conflict-phone", 1080, 2400, 2.625f, { { cloudConflictShot() } }),
+        // RetroAchievements' page with RAOfflineProxy's row under OFFLINE (the stand-in: on, offline, 3 waiting).
+        Shot("settings-retroachievements-proxy", tw, th, td, activity { SettingsActivity() }) {
+            onNodeWithText("RetroAchievements").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("RAOfflineProxy").performScrollTo()
+        },
         Shot("settings-retroachievements-signedin", tw, th, td, activity {
             com.pokedaisy.app.achievements.RetroAchievements.previewSignedIn(
                 com.pokedaisy.app.achievements.RaUser("Lidor", "Lidor", null, 0, 1234),
@@ -3480,7 +5372,7 @@ fun main(args: Array<String>) {
             onNodeWithText("REPLACE ALL").performClick()
             onNodeWithText("REPLACE").performClick()
         },
-    ) + coopBattleShots(bw, bh, bd, tw, th, td)
+    ) + coopBattleShots(bw, bh, bd, tw, th, td) + appMessageShots(tw, th, td)
     val shots = if (docsMode) docsShots(all, bw, bh, bd, tw, th, td) else all
     var failed = 0
     for (shot in shots) {
@@ -3488,12 +5380,17 @@ fun main(args: Array<String>) {
         if (only.isNotEmpty() && only.none { if (it.startsWith("=")) shot.name == it.drop(1) else shot.name.contains(it) }) continue
         try {
             com.pokedaisy.app.companion.FavoriteItems.load(emptySet()) {} // a shot's stars don't carry into the next
+            com.pokedaisy.app.companion.ui.FieldHudFit.wings = com.pokedaisy.app.companion.ui.WingsFit.SHOWN
             com.pokedaisy.app.companion.data.PlayerLook.worn.value = null
             com.pokedaisy.app.companion.data.randomizedRetail = null // only the randomized shots set it
             // SETTINGS' DESCRIPTIONS / GROUP TABS are process-wide: each shot starts with both shown.
             com.pokedaisy.app.companion.ui.SettingsLook.descriptions = true
+            Prefs(android.content.Context()).librarySizes = ""; com.pokedaisy.app.companion.LibrarySizes.load("")
             com.pokedaisy.app.companion.ui.SettingsLook.tabs = true
             Prefs(android.content.Context()).setBetaUpdates(false) // only settings-beta-updates-on turns it on
+            com.pokedaisy.app.companion.WildPins.endPreview() // only the WILD PIN shots set it
+            customizeEnd() // the CUSTOMIZE shots' picks and invented game put back
+            com.pokedaisy.app.companion.ui.BackgroundTasks.clear() // only the background-tasks shots start any
             val content = shot.content()
             runSkikoComposeUiTest(Size(shot.w.toFloat(), shot.h.toFloat()), Density(shot.density)) {
                 // Manual clock: the party icons / map highlight animate forever,
@@ -3576,7 +5473,7 @@ fun overlayView(
         }
         is OverlayChoice.Imported -> {
             val layer = sampleOverlay().get(choice.id)!!.layerFor(viewW.toFloat() / viewH)!!
-            val img = ImageIO.read(layer.file)
+            val img = ImageIO.read(java.io.File(layer.file.toString()))
             val px = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
             Triple(img.toComposeImageBitmap(), layer.viewport ?: OverlayWindow.find(px, img.width, img.height), 0)
         }
@@ -3623,23 +5520,64 @@ fun PreviewGame(content: @Composable () -> Unit) {
 }
 
 /** PATCH A ROM's window in each state, over a made-up hack (no real patch or ROM). */
-private fun fakePatch(state: String): com.pokedaisy.app.RomPatchFlow.Step {
-    val info = com.pokedaisy.app.RomPatchFlow.PatchInfo("Daisy Quest (v1.2).bps", 16L shl 20, 0x84EE4776L, 32L shl 20, "")
-    val unknown = com.pokedaisy.app.RomPatchFlow.PatchInfo("Daisy Quest (v1.2).bps", 16L shl 20, 0x12345678L, 32L shl 20, "")
-    val plan = com.pokedaisy.app.RomPatchFlow.Plan(
-        File("/storage/emulated/0/ROMs/gba/Pokemon - FireRed Version (USA, Europe) (Rev 1).gba"), "Pokémon FireRed",
-        File("/storage/emulated/0/ROMs/gba"), "Daisy Quest (v1.2).gba",
+/** RANDOMIZE's window in each state (no ROM read). */
+private fun fakeRandomize(state: String): com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step {
+    val dir = "/storage/emulated/0/ROMs/gba"
+    val bases = listOf(
+        com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("$dir/Pokemon - FireRed Version (USA, Europe) (Rev 1).gba", "Pokémon FireRed", "FireRed"),
+        com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("$dir/Pokemon - Emerald Version (USA, Europe).gba", "Pokémon Emerald", "Emerald"),
     )
-    val out = File(plan.dir, plan.name)
     return when (state) {
-        "ready" -> com.pokedaisy.app.RomPatchFlow.Step.Ready(info, plan)
-        "patching" -> com.pokedaisy.app.RomPatchFlow.Step.Patching(info, plan, 0.6f)
-        "done" -> com.pokedaisy.app.RomPatchFlow.Step.Done(info, plan, out, false, com.pokedaisy.app.CompanionSupport.Verdict.TRYABLE, "Daisy Quest (v1.2)")
-        "unsupported" -> com.pokedaisy.app.RomPatchFlow.Step.Done(info, plan, out, false, com.pokedaisy.app.CompanionSupport.Verdict.UNSUPPORTED, "Daisy Quest (v1.2)")
-        "notfound" -> com.pokedaisy.app.RomPatchFlow.Step.NotFound(info)
-        "unknown" -> com.pokedaisy.app.RomPatchFlow.Step.NotFound(unknown)
-        "looking" -> com.pokedaisy.app.RomPatchFlow.Step.Looking(info, 0.35f)
-        else -> com.pokedaisy.app.RomPatchFlow.Step.Failed(com.pokedaisy.app.RomPatchFlow.messageFor(com.pokedaisy.app.BpsPatch.Reason.DAMAGED))
+        "ready" -> com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step.Ready(bases)
+        "platforms" -> com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step.Ready(listOf(
+            com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("/storage/emulated/0/ROMs/nds/Platinum.nds", "Pokémon Platinum", "Platinum", ds = true),
+            com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("/storage/emulated/0/ROMs/nds/HeartGold.nds", "Pokémon HeartGold", "HeartGold", ds = true),
+        ) + bases + listOf(
+            com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("$dir/Pokemon - LeafGreen Version (USA, Europe) (Rev 1).gba", "Pokémon LeafGreen", "LeafGreen"),
+            com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("$dir/Pokemon - Ruby Version (USA, Europe) (Rev 2).gba", "Pokémon Ruby", "Ruby"),
+            com.pokedaisy.app.companion.ui.RomRandomizeFlow.Base("/storage/emulated/0/ROMs/gbc/Crystal.gbc", "Pokémon Crystal", "Crystal", gb = true),
+        ))
+        "making" -> com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step.Making(bases[0])
+        "done" -> com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step.Done(com.pokedaisy.app.companion.ui.RomRandomizeFlow.Made("$dir/Pokemon FireRed Randomized (seed 482913).gba",
+            "Pokemon FireRed Randomized (seed 482913).gba", dir, "Pokémon FireRed (Randomized, seed 482913)"))
+        else -> com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step.NotFound
+    }
+}
+
+/** RANDOMIZE's wizard on [page] (null: its first) over [fakeRandomize]'s [state], the [style] picked for READY. */
+private fun com.pokedaisy.app.companion.ui.RomRandomizeFlow.wizard(state: String, page: com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page?, style: com.pokedaisy.app.companion.ui.RomRandomizeFlow.Style = com.pokedaisy.app.companion.ui.RomRandomizeFlow.Style.CLASSIC) {
+    val ready = fakeRandomize(state) as com.pokedaisy.app.companion.ui.RomRandomizeFlow.Step.Ready
+    step = ready
+    this.page = firstPage(ready.bases)
+    if (page != null) {
+        if (page == com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.READY) { forward(com.pokedaisy.app.companion.ui.RomRandomizeFlow.Page.STYLE); pickStyle(style) } else forward(page)
+    }
+}
+
+private fun fakePatch(state: String): RomPatchFlow.Step {
+    val info = RomPatchFlow.PatchInfo("Daisy Quest (v1.2).bps", 16L shl 20, 0x84EE4776L, 32L shl 20, "")
+    val unknown = RomPatchFlow.PatchInfo("Daisy Quest (v1.2).bps", 16L shl 20, 0x12345678L, 32L shl 20, "")
+    val plan = RomPatchFlow.Plan(
+        "/storage/emulated/0/ROMs/gba/Pokemon - FireRed Version (USA, Europe) (Rev 1).gba".toPath(), "Pokémon FireRed",
+        "/storage/emulated/0/ROMs/gba".toPath(), "Daisy Quest (v1.2).gba",
+    )
+    val out = plan.dir / plan.name
+    return when (state) {
+        "ready" -> RomPatchFlow.Step.Ready(info, plan)
+        "patching" -> RomPatchFlow.Step.Patching(info, plan, 0.6f)
+        "done" -> RomPatchFlow.Step.Done(RomPatchFlow.Result(out, false, RomPatchFlow.Support.TRYABLE, "Daisy Quest (v1.2)"))
+        "unsupported" -> RomPatchFlow.Step.Done(RomPatchFlow.Result(out, false, RomPatchFlow.Support.UNLISTED, "Daisy Quest (v1.2)"))
+        "notfound" -> RomPatchFlow.Step.NotFound(info)
+        "xdelta" -> RomPatchFlow.PatchInfo("Daisy Quest DS (v1.0).xdelta", 256L shl 20, 0, 512L shl 20, "", madeFor = "Daisy Quest DS (USA).nds").let {
+            RomPatchFlow.Step.Ready(it, RomPatchFlow.Plan(plan.base, plan.baseLabel, plan.dir, "Daisy Quest DS (v1.0).nds", check = "All 64 blocks match"))
+        }
+        "xdelta-notfound" -> RomPatchFlow.Step.NotFound(
+            RomPatchFlow.PatchInfo("Daisy Quest DS (v1.0).xdelta", 256L shl 20, 0, 512L shl 20, "", madeFor = "Daisy Quest DS (USA).nds"),
+            "The closest ROM in your library is Daisy Quest DS, but 7 of the patch's 64 blocks don't come out right with it: it's a different dump of the game. Add the exact ROM the patch was made from to your library or a ROMs folder, then try again. The patch was made from: Daisy Quest DS (USA).nds",
+        )
+        "unknown" -> RomPatchFlow.Step.NotFound(unknown)
+        "looking" -> RomPatchFlow.Step.Looking(info, 0.35f)
+        else -> RomPatchFlow.Step.Failed(RomPatchFlow.messageFor(com.pokedaisy.app.BpsPatch.Reason.DAMAGED))
     }
 }
 
@@ -3679,4 +5617,188 @@ fun DsBattlePreview(dsGame: GameKind, state: Int) {
         }
         com.pokedaisy.app.companion.ui.DsBattleMenu(snap, menu, FakeBattleInput(false), picture, shown = true, gameFills = wide != null)
     }
+}
+
+/** Every [com.pokedaisy.app.companion.ui.ModernGlyph]: its tile over its glyph, its name under them. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun ModernIconSheet() {
+    androidx.compose.foundation.layout.FlowRow(
+        androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFFF3F6FD)).padding(12.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        for (g in com.pokedaisy.app.companion.ui.ModernGlyph.entries) {
+            androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                if (g.top != androidx.compose.ui.graphics.Color.Unspecified) com.pokedaisy.app.companion.ui.ModernTile(g, androidx.compose.ui.Modifier.size(52.dp))
+                com.pokedaisy.app.companion.ui.ModernIcon(g, androidx.compose.ui.graphics.Color(0xFF232B40), androidx.compose.ui.Modifier.size(28.dp))
+                androidx.compose.material3.Text(g.name, fontSize = androidx.compose.ui.unit.TextUnit(8f, androidx.compose.ui.unit.TextUnitType.Sp))
+            }
+        }
+    }
+}
+
+/** SAVE STATES' shots: two games' states in the preview's files, each picture an invented scene (no game art). */
+internal fun previewStates() {
+    val root = java.io.File(android.content.Context().filesDir, "states")
+    root.deleteRecursively()
+    fun scene(file: java.io.File, sky: Int, ground: Int, seed: Int) {
+        val img = java.awt.image.BufferedImage(240, 160, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val r = java.util.Random(seed.toLong())
+        for (y in 0 until 160) for (x in 0 until 240) {
+            val c = if (y < 70 + ((x / 16 + seed) % 3) * 8) sky else ground
+            img.setRGB(x, y, if ((x / 8 + y / 8) % 2 == 0) c else (c and 0xFEFEFE) shr 1 or 0x202020)
+        }
+        repeat(6) { val x = r.nextInt(220); val y = 80 + r.nextInt(60); for (dy in 0 until 12) for (dx in 0 until 12) img.setRGB(x + dx, y + dy, 0x3D6FE0) }
+        javax.imageio.ImageIO.write(img, "png", file)
+    }
+    val day = 24 * 3600 * 1000L
+    val now = 1_795_000_000_000L
+    listOf(
+        Triple("1a2b3c4d", "Pokémon Emerald", listOf(-1, 0, 1, 2, 5)),
+        Triple("5e6f7a8b", "Pokémon FireRed", listOf(-1, 3)),
+    ).forEachIndexed { g, (crc, name, slots) ->
+        val dir = java.io.File(root, crc).apply { mkdirs() }
+        java.io.File(dir, "game.txt").writeText(name)
+        slots.forEachIndexed { i, slot ->
+            val f = java.io.File(dir, if (slot < 0) "resume" else "ss$slot")
+            f.writeBytes(ByteArray(400_000 + i * 1000))
+            f.setLastModified(now - (g * 3 + i) * day)
+            scene(java.io.File(dir, f.name + ".png"), listOf(0x88C8F8, 0xF8C070, 0x6080C0, 0xA0E0A0)[i % 4], listOf(0x58A848, 0xC09050, 0x406030)[(i + g) % 3], i + g * 7)
+        }
+    }
+}
+
+/** SHINY HUNT's preview log: a hunt under way (4,321 encounters, a phase) and two earlier ones; stored nowhere. */
+fun huntPreview(content: @Composable () -> Unit, resets: Boolean = false): @Composable () -> Unit = {
+    DisposableEffect(Unit) {
+        val d = com.pokedaisy.app.companion.data.HuntLog(listOf(
+            com.pokedaisy.app.companion.data.Hunt(id = 3, target = if (resets) 4 else 16, targetName = if (resets) "EMBERPUP" else "SKYLARK",
+                method = if (resets) com.pokedaisy.app.companion.data.HuntMethod.RESETS else com.pokedaisy.app.companion.data.HuntMethod.ENCOUNTERS,
+                count = 4321, playMillis = 3 * 3_600_000L + 17 * 60_000L,
+                phases = listOf(com.pokedaisy.app.companion.data.HuntShiny(19, "NIBBLER", 2875, 2))),
+            com.pokedaisy.app.companion.data.Hunt(id = 2, method = com.pokedaisy.app.companion.data.HuntMethod.RESETS, target = 4, targetName = "EMBERPUP",
+                count = 612, status = com.pokedaisy.app.companion.data.HuntStatus.ON_HOLD),
+            com.pokedaisy.app.companion.data.Hunt(id = 1, count = 9120, status = com.pokedaisy.app.companion.data.HuntStatus.FOUND,
+                found = com.pokedaisy.app.companion.data.HuntShiny(10, "BUGSY", 9120, 1)),
+        ))
+        val game = com.pokedaisy.app.companion.ShinyHunts.preview(d)
+        onDispose { com.pokedaisy.app.companion.ShinyHunts.close(game) }
+    }
+    content()
+}
+
+
+/** The look before a CUSTOMIZE shot changed it, put back by [customizeEnd] before the next shot. */
+private var customizeBefore: com.pokedaisy.app.companion.ui.LookSnapshot? = null
+
+/** The prefs CUSTOMIZE's shots write (HOME's cards, BATTLE STYLE, LIBRARY VIEW), put back by [customizeEnd]. */
+private val customizePrefs get() = com.pokedaisy.app.Prefs(android.content.Context())
+
+fun customizeEnd() {
+    customizeBefore?.restore(prefs = customizePrefs)
+    customizeBefore = null
+    com.pokedaisy.app.companion.ui.InventedCompanion.uninstall()
+}
+
+/** CUSTOMIZE's wizard in [layout] on step [step], after [setup] (picks made in it): the invented companion as its preview. */
+fun customize(
+    layout: com.pokedaisy.app.companion.ui.CustomizeLayout, step: Int,
+    setup: (com.pokedaisy.app.companion.ui.CustomizeWizard) -> Unit = {},
+): () -> (@Composable () -> Unit) = {
+    customizeBefore = com.pokedaisy.app.companion.ui.LookSnapshot.take(customizePrefs)
+    com.pokedaisy.app.companion.ui.InventedCompanion.install()
+    val wizard = com.pokedaisy.app.companion.ui.CustomizeWizard(prefs = customizePrefs).also { it.goTo(step); setup(it) }
+    val snap = com.pokedaisy.app.companion.ui.InventedCompanion.snapshot()
+    val content: @Composable () -> Unit = {
+        com.pokedaisy.app.companion.ui.theme.AppTheme {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                com.pokedaisy.app.companion.ui.AppBackdrop()
+                com.pokedaisy.app.companion.ui.CustomizeScreen(wizard, layout, preview = { mod, zoom ->
+                    androidx.compose.foundation.layout.Box(mod) {
+                        com.pokedaisy.app.companion.ui.SidePanelCompanion {
+                            com.pokedaisy.app.companion.ui.CustomizePreview(
+                                wizard, snap, androidx.compose.ui.Modifier.fillMaxSize(), zoom = zoom,
+                                itemNames = com.pokedaisy.app.companion.ui.InventedCompanion.itemNames,
+                            )
+                        }
+                    }
+                }, onClose = {})
+            }
+        }
+    }
+    content
+}
+
+/** CUSTOMIZE over a game (the game's activity: [com.pokedaisy.app.companion.ui.CustomizeHost] with `overGame`), on step [step]:
+ * the preview is this game's companion over its own save, as in the app. */
+fun customizeGame(previewElsewhere: Boolean, step: Int): () -> (@Composable () -> Unit) = {
+    customizeBefore = com.pokedaisy.app.companion.ui.LookSnapshot.take()
+    com.pokedaisy.app.companion.ui.OptionColors.inGame = true
+    val wizard = com.pokedaisy.app.companion.ui.CustomizeWizard().also { it.goTo(step) }
+    val snap = snapshot()
+    val back = com.pokedaisy.app.companion.ui.CompanionBack()
+    val overlays = com.pokedaisy.app.companion.ui.OverlayStack()
+    val content: @Composable () -> Unit = {
+        com.pokedaisy.app.companion.ui.theme.AppTheme {
+            com.pokedaisy.app.companion.ui.CustomizeHost(wizard, snap, previewElsewhere, back, overlays, onClose = {}, overGame = true)
+        }
+    }
+    content
+}
+
+/** The companion on the other screen while CUSTOMIZE runs over the game: the wizard's preview over the live game. */
+fun customizeGameBottom(step: Int): () -> (@Composable () -> Unit) = {
+    customizeBefore = com.pokedaisy.app.companion.ui.LookSnapshot.take()
+    com.pokedaisy.app.companion.ui.OptionColors.inGame = true
+    val wizard = com.pokedaisy.app.companion.ui.CustomizeWizard().also { it.goTo(step) }
+    val snap = snapshot()
+    val content: @Composable () -> Unit = {
+        com.pokedaisy.app.companion.ui.theme.AppTheme {
+            com.pokedaisy.app.companion.ui.CustomizePreview(wizard, snap, androidx.compose.ui.Modifier.fillMaxSize())
+        }
+    }
+    content
+}
+
+/** CUSTOMIZE's preview on the second screen, on step [step] after [setup]. */
+fun customizeBottom(step: Int, setup: (com.pokedaisy.app.companion.ui.CustomizeWizard) -> Unit = {}): () -> (@Composable () -> Unit) = {
+    customizeBefore = com.pokedaisy.app.companion.ui.LookSnapshot.take(customizePrefs)
+    com.pokedaisy.app.companion.ui.InventedCompanion.install()
+    val wizard = com.pokedaisy.app.companion.ui.CustomizeWizard(prefs = customizePrefs).also { it.goTo(step); setup(it) }
+    val snap = com.pokedaisy.app.companion.ui.InventedCompanion.snapshot()
+    val content: @Composable () -> Unit = {
+        com.pokedaisy.app.companion.ui.theme.AppTheme {
+            com.pokedaisy.app.companion.ui.CustomizePreview(
+                wizard, snap, androidx.compose.ui.Modifier.fillMaxSize(),
+                itemNames = com.pokedaisy.app.companion.ui.InventedCompanion.itemNames,
+            )
+        }
+    }
+    content
+}
+
+
+/** An invented boss fight for the coach's shot (the website's test creatures): no game's names or numbers. */
+private fun previewCoachPlan(): com.pokedaisy.app.companion.data.BossCoachInput.Plan {
+    val bc = com.pokedaisy.app.companion.data.BossCoach
+    fun mv(n: String, t: Int, p: Int, c: Int) = com.pokedaisy.app.companion.data.BossCoach.Move(n, t, p, c, 100)
+    val tap = mv("TAP", 0, 35, bc.PHYSICAL); val pebble = mv("PEBBLE TOSS", 5, 50, bc.PHYSICAL); val mud = mv("MUD SHOT", 4, 55, bc.SPECIAL)
+    val ember = mv("EMBER", 10, 40, bc.SPECIAL); val jet = mv("WATER JET", 11, 40, bc.SPECIAL); val vine = mv("VINE LASH", 12, 45, bc.PHYSICAL)
+    fun mon(n: String, sp: Int, lv: Int, types: List<Int>, st: List<Int>, moves: List<com.pokedaisy.app.companion.data.BossCoach.Move>, box: Int = -1, hp: Int = st[0], status: String = "") =
+        com.pokedaisy.app.companion.data.BossCoach.Mon(n, sp, lv, types, st, hp, st[0], moves, box, status)
+    val chart = mapOf(0 to mapOf(5 to 50), 4 to mapOf(5 to 200, 10 to 200, 12 to 50), 5 to mapOf(10 to 200),
+        10 to mapOf(5 to 50, 12 to 200), 11 to mapOf(5 to 200, 4 to 200, 10 to 200), 12 to mapOf(5 to 200, 4 to 200, 10 to 50))
+    val facts = com.pokedaisy.app.companion.data.BossCoach.Facts { m, t -> t.distinct().fold(100) { pct, d -> pct * (chart[m.type]?.get(d) ?: 100) / 100 } }
+    val foes = listOf(
+        mon("ROCKLET", 20, 12, listOf(5, 4), bc.estimateStats(listOf(40, 80, 100, 20, 30, 30), 12)!!, listOf(tap, pebble)),
+        mon("BOULDERON", 21, 14, listOf(5, 4), bc.estimateStats(listOf(35, 45, 160, 70, 30, 45), 14)!!, listOf(tap, pebble, mud)),
+    )
+    val party = listOf(
+        mon("EMBERPUP", 30, 13, listOf(10), listOf(38, 20, 17, 23, 22, 19), listOf(tap, ember)),
+        mon("SPARKY", 30, 12, listOf(10), listOf(36, 19, 16, 22, 21, 18), listOf(tap, ember)),
+        mon("LEAFLING", 32, 11, listOf(12), listOf(33, 17, 17, 16, 21, 21), listOf(vine), hp = 10, status = "PSN"),
+    )
+    val pc = listOf(mon("DRIPLET", 31, 12, listOf(11), listOf(36, 18, 22, 15, 18, 22), listOf(tap, jet), box = 2))
+    return com.pokedaisy.app.companion.data.BossCoachInput.Plan(bc.bringThese(party + pc, foes, facts), bc.tips(party, pc, foes, facts), foes)
 }

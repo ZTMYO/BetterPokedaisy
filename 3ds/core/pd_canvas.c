@@ -5,6 +5,9 @@
 
 #include "pd_font.h"
 #include "pd_style.h"
+#include "pd_tr.h"
+
+bool pd_whole_scale_art;
 
 void pd_canvas_init(struct pd_canvas* c, int w, int h, uint32_t* px) {
     c->w = w;
@@ -76,6 +79,35 @@ void pd_round_rect(struct pd_canvas* c, int x, int y, int w, int h, int r, uint3
     }
 }
 
+// How much of the pixel (i, j) from a corner's outer edges a circle of radius [r] covers: 0 none, 1 half, 2 all (4 x 4 samples).
+static int corner_cover(int r, int i, int j) {
+    int in = 0;
+    for (int a = 1; a < 8; a += 2)
+        for (int b = 1; b < 8; b += 2) {
+            const int dx = 8 * (r - i) - a, dy = 8 * (r - j) - b;
+            in += dx * dx + dy * dy <= 64 * r * r;
+        }
+    return in >= 12 ? 2 : in >= 5 ? 1 : 0;
+}
+
+void pd_soft_rect(struct pd_canvas* c, int x, int y, int w, int h, int r, uint32_t color) {
+    if (w <= 0 || h <= 0) return;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    for (int j = 0; j < h; j++) {
+        const int row = j < h - 1 - j ? j : h - 1 - j;
+        int in = 0;
+        for (int cover; row < r && in < r && (cover = corner_cover(r, in, row)) < 2; in++)
+            if (cover) {
+                const int at[2] = { x + in, x + w - 1 - in };
+                for (int k = 0; k < 2; k++)
+                    if (at[k] >= c->cx0 && at[k] < c->cx1 && y + j >= c->cy0 && y + j < c->cy1)
+                        plot(c, at[k], y + j, pd_mix(c->px[(y + j) * c->w + at[k]], color, 128));
+            }
+        pd_fill(c, x + in, y + j, w - 2 * in, 1, color);
+    }
+}
+
 // pd_round_rect(outer) less pd_round_rect(the same box [d] in, radius ri): a frame's layer, painted once. The result is what
 // drawing the whole outer shape and then the inner one over it gave, without filling the middle twice (a window's
 // three layers and fill used to paint it four times: on a 3DS that was most of a redraw).
@@ -118,6 +150,22 @@ static int layer_rings(struct pd_canvas* c, int x, int y, int w, int h, int r, c
     }
     *rIn = r > 0 ? r : 0;
     return inset;
+}
+
+void pd_canvas_copy(struct pd_canvas* dst, int dx, int dy, const struct pd_canvas* src, int sx, int sy, int w, int h) {
+    for (int j = 0; j < h; j++)
+        memcpy(&dst->px[(dy + j) * dst->w + dx], &src->px[(sy + j) * src->w + sx], (size_t) w * sizeof(uint32_t));
+}
+
+void pd_window_edge(struct pd_canvas* c, const struct pd_layer* layers, int n, int r) {
+    int rIn;
+    layer_rings(c, 0, 0, c->w, c->h, r, layers, n, &rIn);
+    // Opaque inside the rounded outline, see-through past its corners (the host blends it over the dimmed game).
+    for (int j = 0; j < c->h; j++) {
+        int in = corner_inset(r * 2 > c->w ? c->w / 2 : r, j < c->h - 1 - j ? j : c->h - 1 - j);
+        uint32_t* row = &c->px[j * c->w];
+        for (int i = 0; i < c->w; i++) row[i] = i < in || i >= c->w - in ? 0 : row[i] | 0xFF000000u;
+    }
 }
 
 int pd_layered_box(struct pd_canvas* c, int x, int y, int w, int h, int r,
@@ -213,13 +261,32 @@ static int small_font;
 void pd_font_size_set(int small) { small_font = small ? 1 : 0; }
 int pd_font_size_small(void) { return small_font; }
 int pd_font_text_small(void) { return small_font && !custom_count; }
+// A Japanese / Korean / Chinese letter (pd_font_cjk_gen.c): the language on screen's table first, then the others.
+static const struct pd_glyph* cjk_glyph(uint32_t cp) {
+    int first = pd_tr_language() - PD_LANG_JA;
+    if (first < 0 || first > 2) first = 0;
+    const int order[3] = { first, first == 0 ? 1 : 0, first == 2 ? 1 : 2 };
+    for (int k = 0; k < 3; k++) {
+        const struct pd_font_cjk* t = &pd_font_cjk[order[k]];
+        int lo = 0, hi = t->count - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            uint32_t c = t->glyphs[mid].codepoint;
+            if (c == cp) return &t->glyphs[mid];
+            if (c < cp) lo = mid + 1;
+            else hi = mid - 1;
+        }
+    }
+    return NULL;
+}
 const struct pd_glyph* pd_font_glyph(uint32_t cp) {
     // A game's own font (a Game Boy game's) is the game's look: it wins over the size.
     if (!small_font || custom_count) return pd_font_pixel_glyph(cp);
     if (cp >= 32 && cp < 127) return &pd_font_small_glyphs[cp - 32];
     for (int i = 95; i < pd_font_small_glyph_count; i++)
         if (pd_font_small_glyphs[i].codepoint == cp) return &pd_font_small_glyphs[i];
-    return &pd_font_small_glyphs['?' - 32];
+    const struct pd_glyph* g = cp >= 0x1100 ? cjk_glyph(cp) : NULL; // the small font has none: the normal size's
+    return g ? g : &pd_font_small_glyphs['?' - 32];
 }
 const struct pd_glyph* pd_font_pixel_glyph(uint32_t cp) {
     for (int i = 0; i < custom_count; i++)
@@ -228,7 +295,8 @@ const struct pd_glyph* pd_font_pixel_glyph(uint32_t cp) {
     for (int i = 95; i < pd_font_glyph_count; i++) {
         if (pd_font_glyphs[i].codepoint == cp) return &pd_font_glyphs[i];
     }
-    return &pd_font_glyphs['?' - 32];
+    const struct pd_glyph* g = cp >= 0x1100 ? cjk_glyph(cp) : NULL;
+    return g ? g : &pd_font_glyphs['?' - 32];
 }
 
 // A smoothed letter's pixel, [k] / 256 of [color] over [dst]. The HUD / QUICK MENU's overlay keeps opacity in the top
@@ -469,8 +537,8 @@ void pd_text_right(struct pd_canvas* c, int right, int y, const char* s, uint32_
     pd_text(c, right - pd_text_width(s), y, s, color, shadow);
 }
 
-int pd_text_wrap(struct pd_canvas* c, int x, int y, int max_w, int lineH, int maxLines, const char* s,
-                 uint32_t color, uint32_t shadow) {
+static int text_wrap(struct pd_canvas* c, int x, int y, int max_w, int lineH, int maxLines, const char* s,
+                     uint32_t color, uint32_t shadow, bool center) {
     char line[160];
     int lines = 0;
     while (lines < maxLines) {
@@ -520,11 +588,21 @@ int pd_text_wrap(struct pd_canvas* c, int x, int y, int max_w, int lineH, int ma
         if (c && cut) {
             pd_text_fit(c, x, y + lines * lineH, max_w, line, color, shadow);
         } else if (c) {
-            pd_text(c, x, y + lines * lineH, line, color, shadow);
+            pd_text(c, x + (center ? (max_w - pd_text_width(line)) / 2 : 0), y + lines * lineH, line, color, shadow);
         }
         lines++;
     }
     return lines;
+}
+
+int pd_text_wrap(struct pd_canvas* c, int x, int y, int max_w, int lineH, int maxLines, const char* s,
+                 uint32_t color, uint32_t shadow) {
+    return text_wrap(c, x, y, max_w, lineH, maxLines, s, color, shadow, false);
+}
+
+int pd_text_wrap_centered(struct pd_canvas* c, int x, int y, int max_w, int lineH, int maxLines, const char* s,
+                          uint32_t color, uint32_t shadow) {
+    return text_wrap(c, x, y, max_w, lineH, maxLines, s, color, shadow, true);
 }
 
 void pd_dim(struct pd_canvas* c, int alpha) {
@@ -557,6 +635,13 @@ void pd_triangle(struct pd_canvas* c, int x, int y, int size, enum pd_dir dir, u
         case PD_UP: pd_fill(c, x + off, y + size - 1 - i, len, 1, color); break;
         }
     }
+}
+
+void pd_cursor(struct pd_canvas* c, int x, int y, int h, uint32_t color, uint32_t shadow) {
+    // The capitals are rows 4 - 12 of a line at pd_text_y: 9 tall, as a 5 px triangle is.
+    const int top = y + (h - 18) / 2 + 4;
+    if (shadow != PD_NO_SHADOW) pd_triangle(c, x + 1, top + 1, 5, PD_RIGHT, shadow);
+    pd_triangle(c, x, top, 5, PD_RIGHT, color);
 }
 
 void pd_bitmap(struct pd_canvas* c, int x, int y, const uint16_t* rows, int h, uint32_t color) {

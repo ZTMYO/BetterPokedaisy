@@ -17,7 +17,7 @@ import java.security.MessageDigest
  */
 class StoreDocsSource(context: Context) : DocsSource {
     private val app = context.applicationContext
-    private fun chinese() = L10n.language == AppLanguage.ZH_CN
+    private fun chinese() = L10n.language == AppLanguage.ZH
     private fun cache() = DocsStore.cache(app, chinese())
     private fun decode(bytes: ByteArray) = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
 

@@ -58,12 +58,12 @@ class DocsSearchTest {
         ui.manual = manual
         ui.search = DocsSearch(manual)
         ui.started = true
-        ui.selectLanguage(com.pokedaisy.app.companion.i18n.AppLanguage.ZH_CN)
+        ui.selectLanguage(com.pokedaisy.app.companion.i18n.AppLanguage.ZH)
         assertEquals("saves", ui.page)
         assertEquals(null, ui.manual)
         assertEquals(null, ui.search)
         assertEquals(false, ui.started)
-        assertEquals(com.pokedaisy.app.companion.i18n.AppLanguage.ZH_CN, ui.loadedLanguage)
+        assertEquals(com.pokedaisy.app.companion.i18n.AppLanguage.ZH, ui.loadedLanguage)
     }
 
     @Test

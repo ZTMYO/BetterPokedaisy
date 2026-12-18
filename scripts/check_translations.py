@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Checks the app's translation tables against the code.
 
-Every tr("...") / tk("...") literal under app/src/main/kotlin must be a key in
+Every tr("...") / tk("...") literal in app and common Kotlin sources must be a key in
 one of companion/i18n/Tr*.kt, with all eight translations non-empty and the
-same {0}-style placeholders as the English. Keys must be plain literals: an
-interpolated "$x" key can't be looked up. Also lists table entries nothing uses
-(-v). TranslationsTest runs the same check on the JVM. Usage:
+same {0}-style placeholders as the English. Simplified Chinese (zh) is optional:
+an entry without it shows the English there, but one that has it must be
+non-empty with the right placeholders; --zh lists the entries without it;
+--require-zh fails on any missing Chinese. Keys
+must be plain literals: an interpolated "$x" key can't be looked up. Also lists
+table entries nothing uses (-v). TranslationsTest runs the same check on the JVM.
+Usage:
 
-    python3 scripts/check_translations.py [-v] [--require-zh] [files...]
-
-Simplified Chinese is available in the app. --require-zh reports every entry
-still missing Chinese and checks placeholders.
+    python3 scripts/check_translations.py [-v] [--zh] [--require-zh] [files...]
 """
 import re
 import sys
@@ -18,7 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "app/src/main/kotlin"
-I18N = SRC / "com/pokedaisy/app/companion/i18n"
+COMMON = [ROOT / module / "src/commonMain/kotlin" for module in ("shared", "shared-ui")]
+I18N = ROOT / "shared/src/commonMain/kotlin/com/pokedaisy/app/companion/i18n"
 STR = r'"((?:[^"\\]|\\.)*)"'
 CALL = re.compile(r'\bt[rk]\(\s*' + STR)
 ENTRY = re.compile(
@@ -27,6 +29,7 @@ ENTRY = re.compile(
     + r'\s*,\s*br\s*=\s*' + STR + r'\s*,\s*pt\s*=\s*' + STR + r'\s*,\s*ko\s*=\s*' + STR
     + r'(?:\s*,\s*zh\s*=\s*' + STR + r')?\s*,?\s*\)'
 )
+LANGS = ("ja", "fr", "de", "it", "es", "br", "pt", "ko", "zh")
 PH = re.compile(r'\{\d+\}')
 # String literals first, so a "*/*" or "//" inside one isn't taken for a comment.
 TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|/\*.*?\*/|//[^\n]*', re.S)
@@ -51,11 +54,12 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     verbose = "-v" in sys.argv
-    require_zh = "--require-zh" in sys.argv
-    only = [Path(a).resolve() for a in sys.argv[1:] if a not in ("-v", "--require-zh")]
+    generate = "--require-zh" in sys.argv
+    list_zh = "--zh" in sys.argv or generate
+    only = [Path(a).resolve() for a in sys.argv[1:] if a not in ("-v", "--zh", "--require-zh")]
     table, dupes = tables()
     used, errors = set(), list(dupes)
-    for f in sorted(SRC.rglob("*.kt")):
+    for f in sorted(f for directory in [SRC, *COMMON] for f in directory.rglob("*.kt")):
         if f.parent == I18N and f.name.startswith("Tr"):
             continue
         text = code_only(f.read_text(encoding="utf-8"))
@@ -71,11 +75,10 @@ def main():
                 errors.append(f"{where}: no translation for {key!r}")
     for key, (fname, langs) in table.items():
         want = sorted(PH.findall(key))
-        zh = langs[-1]
-        if zh is None and require_zh:
-            errors.append(f"{fname}: {key!r} has no zh")
-        for lang, s in zip(("ja", "fr", "de", "it", "es", "br", "pt", "ko", "zh"), langs):
-            if s is None:
+        for lang, s in zip(LANGS, langs):
+            if s is None:  # zh, the only optional one: the English shows
+                if generate:
+                    errors.append(f"{fname}: {key!r} has no zh")
                 continue
             if not s.strip():
                 errors.append(f"{fname}: {key!r} has an empty {lang}")
@@ -86,8 +89,11 @@ def main():
     if verbose:
         for key in sorted(set(table) - used):
             print(f"unused: {key!r} ({table[key][0]})")
-    zh_count = sum(langs[-1] is not None for _, langs in table.values())
-    print(f"{len(table)} entries, {len(used)} keys used, {zh_count} zh, {len(errors)} problems")
+    no_zh = [key for key, (_, langs) in table.items() if langs[-1] is None]
+    if list_zh:
+        for key in no_zh:
+            print(f"no zh: {key!r} ({table[key][0]})")
+    print(f"{len(table)} entries, {len(used)} keys used, {len(table) - len(no_zh)} with zh, {len(errors)} problems")
     sys.exit(1 if errors else 0)
 
 

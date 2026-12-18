@@ -94,6 +94,6 @@ class ChineseTextTest {
         assertEquals("12-15号道路", displayLocationName("ROUTES 12-15"))
         L10n.apply("EN", null)
         assertEquals("NEW BARK TOWN", displayLocationName("NEW BARK TOWN"))
-        assertEquals(AppLanguage.ZH_CN, AppLanguage.ofLocale(java.util.Locale.SIMPLIFIED_CHINESE))
+        assertEquals(AppLanguage.ZH, AppLanguage.ofLocale(java.util.Locale.SIMPLIFIED_CHINESE))
     }
 }

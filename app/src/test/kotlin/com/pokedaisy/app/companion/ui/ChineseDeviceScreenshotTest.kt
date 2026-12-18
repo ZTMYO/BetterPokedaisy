@@ -48,7 +48,7 @@ class ChineseDeviceScreenshotTest(private val device: String, private val config
 
     @Before fun setUp() {
         CompanionScreenshotTest().game()
-        L10n.apply(AppLanguage.ZH_CN.code, null)
+        L10n.apply(AppLanguage.ZH.code, null)
     }
 
     @After fun tearDown() = L10n.apply("EN", null)
@@ -174,7 +174,7 @@ class ChineseDeviceScreenshotTest(private val device: String, private val config
             override fun refresh() = DocsStore.Refresh.Unchanged
             override fun image(manual: DocsApi.Manual, image: DocsApi.Block.Image): Bitmap? = null
         }
-        val ui = DocsUiState().apply { this.manual = manual; loadedLanguage = AppLanguage.ZH_CN; started = true; open("settings-reference") }
+        val ui = DocsUiState().apply { this.manual = manual; loadedLanguage = AppLanguage.ZH; started = true; open("settings-reference") }
         shot { AppTheme { DocsReader(ui, rememberGbaTextMetrics(), source) } }
     }
 }

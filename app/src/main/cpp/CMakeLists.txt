@@ -1,65 +1,28 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(pokedaisy C CXX)
 
+# Release / benchmark builds override Gradle's -O2 with -O3 for tighter emulation & wrapper codegen.
+add_compile_options("$<$<CONFIG:Release,RelWithDebInfo>:-O3>")
+
 # ---------------------------------------------------------------------------
 # mGBA and the plain C API over it (pk_api.h, the portable pk_*.c): pk_api.cmake,
 # shared with the other hosts (the iPad app, the host test).
 # ---------------------------------------------------------------------------
-include("${CMAKE_CURRENT_SOURCE_DIR}/pk_api.cmake")
+set(PK_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../shared/src/commonMain/cpp")
+include("${PK_CORE_DIR}/pk_api.cmake")
+
+include("${PK_CORE_DIR}/pk_ra.cmake")
 
 # ---------------------------------------------------------------------------
-# Vendored rcheevos (git submodule, pinned to v12.5.0) — RetroAchievements'
-# own client library. GBA ROM hashing only: no disc, encrypted or zip hashing.
+# Vendored melonDS (git submodule, pinned to 1.1) and the portable DS C++
+# (shared/src/commonMain/cpp/nds/): pk_nds.cmake. Android turns on the ARM64 JIT,
+# the OpenGL ES 3.2 renderer (DS RESOLUTION, nds/pk_nds_gl.cpp) and multi-core
+# dispatch (DSperate / BananaDS alongside melonDS).
 # ---------------------------------------------------------------------------
-get_filename_component(RCHEEVOS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/rcheevos" ABSOLUTE)
-
-if(NOT EXISTS "${RCHEEVOS_DIR}/include/rc_client.h")
-    message(FATAL_ERROR "rcheevos submodule missing at ${RCHEEVOS_DIR} — run: git submodule update --init third_party/rcheevos")
-endif()
-
-file(GLOB RCHEEVOS_SOURCES
-    "${RCHEEVOS_DIR}/src/*.c"
-    "${RCHEEVOS_DIR}/src/rapi/*.c"
-    "${RCHEEVOS_DIR}/src/rcheevos/*.c"
-    "${RCHEEVOS_DIR}/src/rhash/hash.c"
-    "${RCHEEVOS_DIR}/src/rhash/hash_rom.c"
-    "${RCHEEVOS_DIR}/src/rhash/md5.c")
-list(FILTER RCHEEVOS_SOURCES EXCLUDE REGEX "rc_libretro\\.c$|rc_client_external\\.c$|rc_client_raintegration\\.c$")
-
-add_library(rcheevos STATIC ${RCHEEVOS_SOURCES})
-target_include_directories(rcheevos PUBLIC "${RCHEEVOS_DIR}/include")
-target_compile_definitions(rcheevos PUBLIC
-    RC_CLIENT_SUPPORTS_HASH RC_HASH_NO_DISC RC_HASH_NO_ENCRYPTED RC_HASH_NO_ZIP)
-
-# ---------------------------------------------------------------------------
-# Vendored melonDS (git submodule, pinned to 1.1) — its core library only, for
-# Nintendo DS carts (nds/pk_nds.cpp). The software 3D renderer, and its OpenGL one
-# ported to OpenGL ES 3.2 by our patch (DS RESOLUTION, nds/pk_nds_gl.cpp: added
-# below, not through ENABLE_OGLRENDERER, which brings glad and the compute
-# renderer), the ARM64 JIT, no GDB stub, no Qt frontend, no LTO (it would leak
-# into our link).
-# ---------------------------------------------------------------------------
-get_filename_component(MELONDS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/melonds" ABSOLUTE)
-
-if(NOT EXISTS "${MELONDS_DIR}/src/NDS.h")
-    message(FATAL_ERROR "melonDS submodule missing at ${MELONDS_DIR} — run: git submodule update --init third_party/melonds")
-endif()
-
-set(BUILD_QT_SDL        OFF CACHE BOOL "" FORCE)
-set(ENABLE_OGLRENDERER  OFF CACHE BOOL "" FORCE)
-set(ENABLE_GDBSTUB      OFF CACHE BOOL "" FORCE)
-set(ENABLE_LTO_RELEASE  OFF CACHE BOOL "" FORCE)
-set(ENABLE_LTO          OFF CACHE BOOL "" FORCE)
-set(ENABLE_JIT          ON  CACHE BOOL "" FORCE)
-
-include("${MELONDS_DIR}/../patches/apply_melonds_patch.cmake")
-add_subdirectory("${MELONDS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/melonds" EXCLUDE_FROM_ALL)
-target_sources(core PRIVATE
-    "${MELONDS_DIR}/src/GPU_OpenGL.cpp"
-    "${MELONDS_DIR}/src/GPU3D_OpenGL.cpp"
-    "${MELONDS_DIR}/src/OpenGLSupport.cpp")
-target_compile_definitions(core PUBLIC OGLRENDERER_ENABLED MELONDS_GLES "MELONDS_GL_HEADER=<GLES3/gl32.h>")
-target_link_libraries(core PUBLIC GLESv3 EGL)
+set(PK_NDS_ENABLE_JIT ON)
+set(PK_NDS_GL ON)
+set(PK_NDS_MULTI_CORE ON)
+include("${PK_CORE_DIR}/pk_nds.cmake")
 
 # DSperate (git submodule): the second DS core, for weak devices (nds/pk_nds_dsp.cpp). Its core library only.
 include("${CMAKE_CURRENT_SOURCE_DIR}/nds/dsperate.cmake")
@@ -84,8 +47,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
             -DANDROID_STL=${ANDROID_STL}
             -DCMAKE_BUILD_TYPE=Release
             -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-            "-DCMAKE_C_FLAGS=-O2"
-            "-DCMAKE_CXX_FLAGS=-O2"
+            "-DCMAKE_C_FLAGS=-O3"
+            "-DCMAKE_CXX_FLAGS=-O3"
         BUILD_ALWAYS ON
         INSTALL_COMMAND ""
         BUILD_BYPRODUCTS "${PKB_LIB}")
@@ -99,21 +62,55 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
 endif()
 
 # ---------------------------------------------------------------------------
-# Our JNI bridge.
+# Our JNI bridge (plus the Android-only DS files: DSperate, BananaDS loader, GLES).
 # ---------------------------------------------------------------------------
-add_library(pokedaisy SHARED pokedaisy_jni.c pokedaisy_ra.c pk_coop_lock_jni.c pk_link.c pk_link_jni.c
-    nds/pk_nds_core.cpp nds/pk_nds_dsp.cpp nds/pk_nds.cpp nds/pk_nds_platform.cpp nds/pk_nds_field.cpp nds/pk_nds_field_gpu.cpp nds/pk_nds_call.cpp nds/pk_nds_call_melonds.cpp nds/pk_nds_wide.cpp
-    nds/pk_nds_music.cpp nds/pk_nds_gl.cpp nds/pk_nds_bnd_load.cpp)
+add_library(pokedaisy SHARED pokedaisy_jni.c pokedaisy_ra.c pk_coop_lock_jni.c pk_link_jni.c pk_pc.c pk_zstd_jni.c pk_gpu_clocks.c
+    nds/pk_nds_dsp.cpp nds/pk_nds_bnd_load.cpp)
+# 7z patch sets (pk_7z.c): the LZMA SDK's decoder from mGBA's tree (public domain; mGBA's own copy stays off,
+# pk_api.cmake's USE_LZMA). Native, because their 384 MB dictionary doesn't fit in an app's Java heap.
+set(PK_LZMA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/mgba/src/third-party/lzma")
+add_library(pk_lzma STATIC
+    ${PK_LZMA_DIR}/7zArcIn.c ${PK_LZMA_DIR}/7zBuf.c ${PK_LZMA_DIR}/7zCrc.c ${PK_LZMA_DIR}/7zCrcOpt.c
+    ${PK_LZMA_DIR}/7zDec.c ${PK_LZMA_DIR}/7zFile.c ${PK_LZMA_DIR}/7zStream.c ${PK_LZMA_DIR}/CpuArch.c
+    ${PK_LZMA_DIR}/Delta.c ${PK_LZMA_DIR}/LzmaDec.c ${PK_LZMA_DIR}/Lzma2Dec.c ${PK_LZMA_DIR}/Bra.c
+    ${PK_LZMA_DIR}/Bra86.c ${PK_LZMA_DIR}/BraIA64.c ${PK_LZMA_DIR}/Bcj2.c)
+target_include_directories(pk_lzma PUBLIC ${PK_LZMA_DIR})
+target_compile_definitions(pk_lzma PUBLIC _7ZIP_ST)
+target_compile_options(pk_lzma PRIVATE -w)
+target_sources(pokedaisy PRIVATE pk_7z.c)
 set_target_properties(pokedaisy PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+# PC fan games (pk_pc.c): a libretro host for the mkxp-z core, which is loaded from the app's files, never linked.
+# libretro.h from mGBA's tree (the API header, the same in every core).
+set_source_files_properties(pk_pc.c PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/mgba/src/platform/libretro")
 # melonDS's headers test these (its own sources get them from its directory's add_definitions).
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     target_compile_definitions(pokedaisy PRIVATE ARCHITECTURE_ARM64=1)
 endif()
 
-# pk_api brings mGBA with its headers and the definitions they need (pk_api.cmake).
+# pk_api brings mGBA with its headers and the definitions they need (pk_api.cmake);
+# pk_nds brings melonDS and the portable DS C++ (pk_nds.cmake).
+# ---------------------------------------------------------------------------
+# zstd's decoder alone (git submodule third_party/zstd, pinned to v1.5.7): the first bytes of a compressed 3DS game
+# (.zcci, Azahar's Z3DS container) for its cart header, before the 3DS core is downloaded (pk_zstd_jni.c, Z3dsFile).
+# Hidden symbols and its own xxhash names: the 3DS core carries Azahar's zstd, melonDS its own xxhash.
+# ---------------------------------------------------------------------------
+set(PK_ZSTD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/zstd/lib")
+add_library(pk_zstd_dec STATIC
+    ${PK_ZSTD_DIR}/common/debug.c ${PK_ZSTD_DIR}/common/entropy_common.c ${PK_ZSTD_DIR}/common/error_private.c
+    ${PK_ZSTD_DIR}/common/fse_decompress.c ${PK_ZSTD_DIR}/common/xxhash.c ${PK_ZSTD_DIR}/common/zstd_common.c
+    ${PK_ZSTD_DIR}/decompress/huf_decompress.c ${PK_ZSTD_DIR}/decompress/zstd_ddict.c
+    ${PK_ZSTD_DIR}/decompress/zstd_decompress.c ${PK_ZSTD_DIR}/decompress/zstd_decompress_block.c)
+target_include_directories(pk_zstd_dec PUBLIC ${PK_ZSTD_DIR})
+target_compile_definitions(pk_zstd_dec PRIVATE ZSTD_DISABLE_ASM=1 XXH_NAMESPACE=PK_ZSTD_ ZSTD_LEGACY_SUPPORT=0
+    ZSTDLIB_VISIBLE= ZSTDERRORLIB_VISIBLE=)
+set_target_properties(pk_zstd_dec PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+
 target_link_libraries(pokedaisy
+    pk_zstd_dec
     pk_api
-    rcheevos
+    pk_lzma
+    pk_nds
+    pk_ra_client
     core
     dsperate_core
     z

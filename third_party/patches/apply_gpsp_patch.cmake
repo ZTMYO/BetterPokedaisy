@@ -4,6 +4,7 @@
 #   - execute_arm_until: its interpreter run to a PC, the hardware not (the port's calls into the game);
 #   - gpsp_bkpt: a Thumb BKPT handed to the host, from the interpreter and the ARM recompiler's stub (the native mixer);
 #   - gpsp_hblank_hook: the host's say over an H-blank interrupt in update_gba (a stock handler with nothing to call);
+#   - backup_writes: a count of changes to the save memory, so the host needn't hash it to find a write;
 #   - the 3DS recompiler's caches from the heap, made executable in place (MEMOP_PROT), not mapped at a fixed address our
 #     static data covers; refused = the interpreter.
 # Applied to the submodule's working tree at configure time, once: a tree that already has it is left alone (looked for by
@@ -23,8 +24,9 @@ string(FIND "${PK_GPSP_CPU}" "execute_arm_until" PK_GPSP_PATCHED_CALL)
 string(FIND "${PK_GPSP_CPU}" "gpsp_bkpt_hook" PK_GPSP_PATCHED_BKPT)
 string(FIND "${PK_GPSP_MAIN}" "gpsp_hblank_hook" PK_GPSP_PATCHED_HBLANK)
 string(FIND "${PK_GPSP_CPUH}" "made executable in place" PK_GPSP_PATCHED_JITMEM)
+string(FIND "${PK_GPSP_MEMORY}" "backup_writes" PK_GPSP_PATCHED_BACKUP)
 if(NOT PK_GPSP_PATCHED EQUAL -1 AND (PK_GPSP_PATCHED_SEM EQUAL -1 OR PK_GPSP_PATCHED_CALL EQUAL -1 OR PK_GPSP_PATCHED_BKPT EQUAL -1
-        OR PK_GPSP_PATCHED_HBLANK EQUAL -1 OR PK_GPSP_PATCHED_JITMEM EQUAL -1))
+        OR PK_GPSP_PATCHED_HBLANK EQUAL -1 OR PK_GPSP_PATCHED_JITMEM EQUAL -1 OR PK_GPSP_PATCHED_BACKUP EQUAL -1))
     # A tree with the first patch only: gba_memory.c back to gpSP's (patch -R of that part isn't kept apart), then all of it.
     message(FATAL_ERROR "gpSP holds part of gpsp-pokedaisy.patch: git -C third_party/gpsp checkout . and configure again")
 endif()
@@ -48,5 +50,31 @@ if(PK_GPSP_THREAD_PATCHED EQUAL -1)
         OUTPUT_VARIABLE PK_GPSP_THREAD_OUT ERROR_VARIABLE PK_GPSP_THREAD_ERR)
     if(NOT PK_GPSP_THREAD_APPLY EQUAL 0)
         message(FATAL_ERROR "gpSP thread patch failed: ${PK_GPSP_THREAD_OUT}${PK_GPSP_THREAD_ERR}")
+    endif()
+endif()
+
+# The Old 3DS's 64 MB mode reads the game on demand (3ds/ctr/rom_pager.c): gpsp_rom_lazy keeps the loader from reading
+# the file into the host's arena. Its own file, so a tree that has the patches above takes it without a reset.
+file(READ "${GPSP_DIR}/gba_memory.c" PK_GPSP_LAZY_SOURCE)
+string(FIND "${PK_GPSP_LAZY_SOURCE}" "load_lazy_page" PK_GPSP_LAZY_PATCHED)
+if(PK_GPSP_LAZY_PATCHED EQUAL -1)
+    execute_process(COMMAND patch -p1 -N -i "${CMAKE_CURRENT_LIST_DIR}/gpsp-rom-lazy.patch"
+        WORKING_DIRECTORY "${GPSP_DIR}" RESULT_VARIABLE PK_GPSP_LAZY_APPLY
+        OUTPUT_VARIABLE PK_GPSP_LAZY_OUT ERROR_VARIABLE PK_GPSP_LAZY_ERR)
+    if(NOT PK_GPSP_LAZY_APPLY EQUAL 0)
+        message(FATAL_ERROR "gpSP on-demand patch failed: ${PK_GPSP_LAZY_OUT}${PK_GPSP_LAZY_ERR}")
+    endif()
+endif()
+
+# The header read again after the save type's search of the whole file (Ultra Violet's code isn't one gpSP knows), in memory
+# first: its own file too, for a tree that has the one above.
+file(READ "${GPSP_DIR}/gba_memory.c" PK_GPSP_LAZY_SOURCE)
+string(FIND "${PK_GPSP_LAZY_SOURCE}" "the header's page dropped for a" PK_GPSP_HEADER_PATCHED)
+if(PK_GPSP_HEADER_PATCHED EQUAL -1)
+    execute_process(COMMAND patch -p1 -N -i "${CMAKE_CURRENT_LIST_DIR}/gpsp-rom-lazy-header.patch"
+        WORKING_DIRECTORY "${GPSP_DIR}" RESULT_VARIABLE PK_GPSP_HEADER_APPLY
+        OUTPUT_VARIABLE PK_GPSP_HEADER_OUT ERROR_VARIABLE PK_GPSP_HEADER_ERR)
+    if(NOT PK_GPSP_HEADER_APPLY EQUAL 0)
+        message(FATAL_ERROR "gpSP on-demand header patch failed: ${PK_GPSP_HEADER_OUT}${PK_GPSP_HEADER_ERR}")
     endif()
 endif()

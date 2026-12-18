@@ -82,6 +82,8 @@ class LaunchActivity : Activity() {
             if (readable(f)) return f.takeIf { RomIdentity.looksLikeRom(it) }
         }
         if (uri.scheme == "file") return null   // no path access, and no provider to copy through
+        // A 3DS cart we have no path to: never copied (gigabytes). cantRead asks for All files access.
+        if (FeatureFlags.n3ds() && RomUris.displayName(this, uri)?.substringAfterLast('.', "")?.lowercase() in com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS) return null
         return copyIntoLibrary(uri)?.let { out ->
             if (RomIdentity.looksLikeRom(out)) out else null.also { out.delete() }
         }
@@ -95,7 +97,7 @@ class LaunchActivity : Activity() {
      * archive's name (`Emerald.zip` -> `Emerald.gba`).
      */
     private fun copyIntoLibrary(uri: Uri): File? {
-        val romsDir = File(getExternalFilesDir(null), "roms").apply { mkdirs() }
+        val romsDir = File(AppStorage.root(this), "roms").apply { mkdirs() }
         var name = RomUris.sanitizeFileName(RomUris.displayName(this, uri) ?: "imported-${System.currentTimeMillis()}.gba")
         if (name.substringAfterLast('.', "").lowercase() in RomArchive.EXTENSIONS) return unpackIntoLibrary(uri, romsDir, name)
         if (name.substringAfterLast('.', "").lowercase() !in ROM_EXT) name += ".gba"
@@ -104,7 +106,7 @@ class LaunchActivity : Activity() {
 
         runOnUiThread { Toast.makeText(this, tr("Copying {0}…", name), Toast.LENGTH_SHORT).show() }
         // Next to roms/ (same volume, so the swap below is a rename).
-        val importDir = File(getExternalFilesDir(null), "import").apply { mkdirs() }
+        val importDir = File(AppStorage.root(this), "import").apply { mkdirs() }
         val tmp = File(importDir, "launch-${System.currentTimeMillis()}.gba")
         try {
             contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { RomIntake.copyCapped(input, it) } }
@@ -127,7 +129,7 @@ class LaunchActivity : Activity() {
 
     /** [copyIntoLibrary] for a `.zip` / `.7z` [archiveName]: its ROM goes into [romsDir], unpacked. */
     private fun unpackIntoLibrary(uri: Uri, romsDir: File, archiveName: String): File? {
-        val importDir = File(getExternalFilesDir(null), "import").apply { mkdirs() }
+        val importDir = File(AppStorage.root(this), "import").apply { mkdirs() }
         val packed = File(importDir, "launch-${System.currentTimeMillis()}.${archiveName.substringAfterLast('.')}")
         val unpacked = File(importDir, "${packed.name}.rom")
         runOnUiThread { Toast.makeText(this, tr("Unpacking {0}…", archiveName), Toast.LENGTH_SHORT).show() }
@@ -156,7 +158,7 @@ class LaunchActivity : Activity() {
         // The library's cover, as its import fetches one (network, so its own thread).
         // RetroAchievements answers for games with no SteamGridDB match; idempotent.
         com.pokedaisy.app.achievements.RetroAchievements.init(this)
-        val cover = File(File(getExternalFilesDir(null), "covers").apply { mkdirs() }, "${out.name}.png")
+        val cover = File(File(AppStorage.root(this), "covers").apply { mkdirs() }, "${out.name}.png")
         Thread({
             runCatching { CoverArtSync.fetchOne(out, cover, prefs) }
         }, "pokedaisy-launch-cover").apply { isDaemon = true; start() }
@@ -213,7 +215,8 @@ class LaunchActivity : Activity() {
     /** A `file://` path we may not read is All files access on Android 11+, so open its page. */
     private fun cantRead(uri: Uri) {
         val path = RomUris.originalPath(this, uri) ?: uri.toString()
-        val needsAllFiles = uri.scheme == "file" &&
+        val needsAllFiles = (uri.scheme == "file" || path.substringAfterLast('.', "").lowercase() in com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS ||
+            RomUris.displayName(this, uri)?.substringAfterLast('.', "")?.lowercase() in com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()
         if (needsAllFiles) {
             Toast.makeText(this, tr("PokeDaisy can't read {0} - allow All files access, then launch again", path), Toast.LENGTH_LONG).show()

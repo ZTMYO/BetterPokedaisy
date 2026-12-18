@@ -4,7 +4,7 @@ ROM hack, straight from the ROM the user owns (nothing is downloaded).
 
     scripts/gen_expansion_tables.py <game-key> <rom.gba>
 
-Writes app/src/main/kotlin/.../companion/data/{SpeciesNames,ItemNames,MoveData,
+Writes shared/src/commonMain/kotlin/.../companion/data/{SpeciesNames,ItemNames,MoveData,
 SpeciesTypes,TypeChart,MapSecData,GenderRatios}<Suffix>.kt (or a game's `only` few).
 
 Every expansion release moves these tables and changes the struct sizes, so
@@ -27,7 +27,7 @@ import os
 import struct
 import sys
 
-OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "src", "main", "kotlin",
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared", "src", "commonMain", "kotlin",
                        "com", "pokedaisy", "app", "companion", "data")
 
 # Newer expansion type ids (include/constants/pokemon.h): 0 None, 10 Mystery,
@@ -37,6 +37,14 @@ EXPANSION_TYPE_NAMES = {
     1: "Normal", 2: "Fighting", 3: "Flying", 4: "Poison", 5: "Ground", 6: "Rock", 7: "Bug", 8: "Ghost",
     9: "Steel", 11: "Fire", 12: "Water", 13: "Grass", 14: "Electric", 15: "Psychic", 16: "Ice",
     17: "Dragon", 18: "Dark", 19: "Fairy",
+}
+
+# Older expansion type ids (1.8 and before: vanilla's 0-17 with ??? at 9, then Fairy 18), for a game with
+# `vanilla_types=True`. ??? keeps its slot, as typeNamesRogue does.
+VANILLA_TYPE_NAMES = {
+    0: "Normal", 1: "Fighting", 2: "Flying", 3: "Poison", 4: "Ground", 5: "Rock", 6: "Bug", 7: "Ghost", 8: "Steel",
+    9: "???", 10: "Fire", 11: "Water", 12: "Grass", 13: "Electric", 14: "Psychic", 15: "Ice", 16: "Dragon", 17: "Dark",
+    18: "Fairy",
 }
 
 GAMES = {
@@ -78,6 +86,30 @@ GAMES = {
         region_map=dict(image="hns", layout=0x08D56858, w=28, h=15, ox=1, oy=2, none=0x7D),
         checks=dict(species={1: "BULBASAUR", 155: "CYNDAQUIL"}, types={1: (13, 4)}, gender={1: 31},
                     items={1: "POKé BALL", 28: "POTION"}, moves={33: (1, 40), 57: (12, 90), 89: (5, 100)}),
+    ),
+    # Pokemon Heart and Soul Legends M9.16: Heart and Soul rebuilt on pokeemerald-expansion 1.15.2 (its RHHEXP block:
+    # 1573 species, 848 moves, 901 items). Its GF ROM header names gSpeciesInfo 0x088A3834 (0x10C-byte entries, HnS's),
+    # gItemsInfo 0x08899918 (0x2C, name pointer +0x14) and gMovesInfo 0x0890A7FC (0x44); the chart is Wishes of Tomorrow's
+    # bytes (0x08A07270); the place names HnS's {x, y, w, h, name*} entries (the live gMapHeader in Cherrygrove reads 0x40),
+    # its region map grid HnS's byte for byte (0x08D1DD7C).
+    # Generated from M9.17f since 2026-12-02 (its data +0xAC0F8 from M9.16's): items, moves, chart, places and grid are
+    # M9.16's byte for byte, and its species are M9.16's with 176 empty entries filled in (only 1112's egg groups changed,
+    # which no table here reads), so one table set serves M9.16, M9.17f and M8.1b.
+    "hns_legends": dict(
+        suffix="HnsLegends",
+        label="Pokemon Heart and Soul Legends M9.17f",
+        sha1="60eeefa2f55c689b5004b95ee8959279ee78f183",
+        species_name1=0x0894F92C + 0x10C + 0x2C, species_stride=0x10C, species_max=1573,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x08945A10 + 0x14, items_stride=0x2C, items_desc_off=-8,
+        moves_base=0x0890A7FC + 0xAC0F8, moves_stride=0x44, move_bits_off=0x0A,
+        chart=0x08AB422C, chart_n=21,
+        mapsec_base=0x08DD484C, mapsec_name_off=4,
+        region_map=dict(image="hns", layout=0x08DD51C0, w=28, h=15, ox=1, oy=2, none=0x7D),
+        checks=dict(species={1: "BULBASAUR", 4: "CHARMANDER", 25: "PIKACHU", 155: "CYNDAQUIL", 756: "SHIINOTIC"},
+                    types={1: (13, 4)}, gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "POKé BALL", 2: "GREAT BALL", 28: "POTION"},
+                    moves={1: (1, 40), 33: (1, 40), 57: (12, 90), 89: (5, 100)}),
     ),
     # Pokemon Lazarus v2.0 (splash: "PRET x RHH"). Same gSpeciesInfo field
     # offsets as HnS, 0xD4-byte entries: "Fennekin" -> "Braixen" spacing, and
@@ -378,6 +410,23 @@ GAMES = {
                     items={1: "Poké Ball", 28: "Potion", 43: "Antidote", 114: "Repel"},
                     moves={1: (1, 40), 33: (1, 40), 52: (11, 40), 57: (12, 90), 89: (5, 100), 585: (19, 95)}),
     ),
+    # Ceruleum v1.1.1's other build (sha1 1e27af00...): the same code at the same places (its five battle handlers byte for
+    # byte), its data 0x30 lower (the GF header: gSpeciesInfo 0x08748C58, gItemsInfo 0x086FBC78, gMovesInfo 0x08720044, the
+    # icon palettes 0x08CD27A8; gRegionMapEntries 0x08CE594C; the chart 0x18 lower, 0x083EBFF4); every table equal to the first build's.
+    "ceruleum_alt": dict(
+        suffix="Ceruleum",
+        same_as="ceruleum",
+        label="Pokemon Ceruleum v1.1.1 (its other build)",
+        sha1="1e27af00f8969375428a4393faccc87eebb93dca",
+        species_name1=0x08748DB8 - 0x30, species_stride=0x104, species_max=1526,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x086FBCA8 - 0x30 + 0x14, items_stride=0x2C, items_desc_off=-8,
+        moves_base=0x08720074 - 0x30, moves_stride=0x30, move_bits_off=0x0A,
+        chart=0x083EBFF4, chart_n=21,
+        mapsec_base=0x08CE597C - 0x30, mapsec_name_off=4, mapsec_keep_case=True,
+        checks=dict(species={1: "Natu", 6: "Charizard", 25: "Pikachu"}, types={1: (15, 3)}, gender={1: 127},
+                    growth={1: 3}, items={1: "Poké Ball", 28: "Potion"}, moves={1: (1, 40), 57: (12, 90)}),
+    ),
     # Pokemon RecordKeepers v1.2.1 (Eventide Devs; BPEE, 32 MB, the Hackdex patch over Emerald): a roguelike on a newer
     # pokeemerald-expansion (its PRET x RHH splash) with no RHHEXP block and no GF ROM header, so every table was found by its
     # contents:
@@ -406,6 +455,124 @@ GAMES = {
                     gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
                     items={1: "Poké Ball", 28: "Potion", 43: "Antidote", 114: "Repel"},
                     moves={1: (1, 40), 33: (1, 40), 52: (11, 40), 57: (12, 90), 89: (5, 100)}),
+    ),
+    # Pokemon Generation 3 Evolved v1.0.22 (BPRE, 32 MB): pokeemerald-expansion 1.16.3's FireRed build (its RHHEXP block:
+    # 857 moves, 1576 species, 901 items), gcc, no source. Its GF ROM header gives gSpeciesInfo 0x087CA940, gItemsInfo
+    # 0x08778F1C and gMovesInfo 0x087A7850; the shapes are a plain FireRed build of the 1.16.3 tag's (offsetof against its
+    # headers) but for the moves:
+    #  - species: 0x108-byte entries, the name at +0x2C, types +6, genderRatio +0x12, growthRate +0x15 (Wishes' offsets from
+    #    the name). The headless save's party (Charmander, Pikachu, Gengar, Lucario) reads these names at those ids.
+    #  - items: 0x30-byte entries, the name pointer +0x14, the description pointer +0x0C ("Poke Ball" 1, "Potion" 28, "Repel"
+    #    114, "Oran Berry" 520, "TM01" 582 = the save's bag).
+    #  - moves: 0x48-byte entries (the reference's are 0x44: the hack grew them), the name pointer first ("Pound" 1 at
+    #    0x087A7898), +0xA type / power bits as before.
+    #  - chart: the unique [21][21] u32 run whose Normal row is 1x except Rock/Steel 0.5x, Ghost 0x (0x0846CE38).
+    #  - mapsecs: {x, y, w, h, name ptr} from 0x08D95018, 0xDA of them (Emerald's Hoenn ids first, Kanto's from 0x58); the
+    #    save's gMapHeader reads 0x59 = Pallet Town. Its region map picture isn't read yet (the MAP tab names the place).
+    "gen3_evolved": dict(
+        suffix="Gen3Evolved",
+        label="Pokemon Generation 3 Evolved v1.0.22",
+        sha1="558de0902cc92f67d10f0524724a46a37afbe003",
+        species_name1=0x087CA940 + 0x108 + 0x2C, species_stride=0x108, species_max=1576,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x08778F1C + 0x14, items_stride=0x30, items_desc_off=-8,
+        moves_base=0x087A7850, moves_stride=0x48, move_bits_off=0x0A,
+        chart=0x0846CE38, chart_n=21,
+        mapsec_base=0x08D95018, mapsec_name_off=4, mapsec_count=0xDA, mapsec_keep_case=True,
+        # v1.0.26 fixed its one typo ("Treeasure Beach"): the shared table has the fixed name.
+        mapsec_fixes={152: "Treasure Beach"},
+        checks=dict(species={1: "Bulbasaur", 4: "Charmander", 6: "Charizard", 25: "Pikachu", 94: "Gengar",
+                             155: "Cyndaquil", 448: "Lucario"},
+                    types={1: (13, 4), 4: (11, 11), 6: (11, 3), 25: (14, 14), 94: (8, 4), 448: (2, 9)},
+                    gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "Poké Ball", 28: "Potion", 114: "Repel", 520: "Oran Berry", 582: "TM01"},
+                    moves={1: (1, 40), 33: (1, 40), 52: (11, 40), 57: (12, 90), 89: (5, 100)}),
+    ),
+    # Pokemon Platinum Emerald v0.52.1 (BPEE, 32 MB; built by its own patcher from Emerald, FireRed, Platinum and SoulSilver):
+    # pokeemerald-expansion 1.17.1 (its RHHEXP block: 1573 species, 848 moves, 968 items), gcc, no source. Its GF ROM header gives
+    # gSpeciesInfo 0x08963A94, gItemsInfo 0x0890EA58 and gMovesInfo 0x08942264; its names are in capitals:
+    #  - species: 0xDC-byte entries, the name at +0x2C (BULBASAUR at 0x08963B9C), types / gender / growth where Gen 3 Evolved's are
+    #    from the name (Bulbasaur GRASS / POISON 31, MEDIUM_SLOW).
+    #  - items: 0x30-byte entries, the name pointer +0x14 (POKé BALL's only pointer is item 1's), the description -8.
+    #  - moves: 0x40-byte entries, the name pointer first (POUND's only pointer is move 1's); +0xA type / power bits as before
+    #    (its powers are the older generations': TACKLE 35, SURF 95).
+    #  - chart: the unique [21][21] u32 run whose Normal row is 1x except Rock / Steel 0.5x, Ghost 0x (0x085021A0).
+    #  - mapsecs: {name ptr, x, y, w, h} from 0x08BA8790, 0xD1 of them (Hoenn's ids, then Kanto's from 0x58: the save's PALLET TOWN).
+    "platinum_emerald": dict(
+        suffix="PlatinumEmerald",
+        label="Pokemon Platinum Emerald v0.52.1",
+        sha1="d3361269f980993e7765e1e52b6f7be7009b3e9c",
+        species_name1=0x08963A94 + 0xDC + 0x2C, species_stride=0xDC, species_max=1573,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x0890EA58 + 0x14, items_stride=0x30, items_desc_off=-8, items_max=968,
+        moves_base=0x08942264, moves_stride=0x40, move_bits_off=0x0A, moves_max=848,
+        chart=0x085021A0, chart_n=21,
+        mapsec_base=0x08BA8790, mapsec_name_off=0, mapsec_count=0xD1,
+        checks=dict(species={1: "BULBASAUR", 4: "CHARMANDER", 25: "PIKACHU", 35: "CLEFAIRY", 387: "TURTWIG"},
+                    types={1: (13, 4), 4: (11, 11), 25: (14, 14)},
+                    gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "POKé BALL", 28: "POTION"},
+                    moves={1: (1, 40), 33: (1, 35), 52: (11, 40), 57: (12, 95), 89: (5, 100)}),
+    ),
+    # v1.0.17: the same game an earlier build, its ROM tables 0x490-0x4E8 lower (the GF header's own pointers: gSpeciesInfo
+    # 0x087CA450, gItemsInfo 0x08778A34, gMovesInfo 0x087A7368; the chart and gRegionMapEntries by their contents). Every
+    # table comes out equal to v1.0.22's, so it runs on those (`same_as`: checked, not written).
+    "gen3_evolved_v1_0_17": dict(
+        suffix="Gen3Evolved",
+        same_as="gen3_evolved",
+        label="Pokemon Generation 3 Evolved v1.0.17",
+        sha1="35dd71e1831e39ca6ac5ec1f76a49eaab9812095",
+        species_name1=0x087CA450 + 0x108 + 0x2C, species_stride=0x108, species_max=1576,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x08778A34 + 0x14, items_stride=0x30, items_desc_off=-8,
+        moves_base=0x087A7368, moves_stride=0x48, move_bits_off=0x0A,
+        chart=0x0846C950, chart_n=21,
+        mapsec_base=0x08D94DEC - 0x59 * 8 - 4, mapsec_name_off=4, mapsec_count=0xDA, mapsec_keep_case=True,
+        mapsec_fixes={152: "Treasure Beach"},
+        checks=dict(species={1: "Bulbasaur", 4: "Charmander", 25: "Pikachu", 448: "Lucario"},
+                    types={1: (13, 4), 448: (2, 9)}, gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "Poké Ball", 28: "Potion", 114: "Repel"},
+                    moves={1: (1, 40), 33: (1, 40), 57: (12, 90), 89: (5, 100)}),
+    ),
+    # v1.0.26: the same game, its ROM tables 0x418-0x668 higher (the GF header's gSpeciesInfo 0x087CAD58, gItemsInfo
+    # 0x0877935C, gMovesInfo 0x087A7C90; the chart and gRegionMapEntries by their contents). Every table comes out equal to
+    # v1.0.22's (`same_as`: checked, not written).
+    "gen3_evolved_v1_0_26": dict(
+        suffix="Gen3Evolved",
+        same_as="gen3_evolved",
+        label="Pokemon Generation 3 Evolved v1.0.26",
+        sha1="26d9feea3e8dde937a6f43ebb24758e515be8a61",
+        species_name1=0x087CAD58 + 0x108 + 0x2C, species_stride=0x108, species_max=1576,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x0877935C + 0x14, items_stride=0x30, items_desc_off=-8,
+        moves_base=0x087A7C90, moves_stride=0x48, move_bits_off=0x0A,
+        chart=0x0846D278, chart_n=21,
+        mapsec_base=0x08D95680, mapsec_name_off=4, mapsec_count=0xDA, mapsec_keep_case=True,
+        checks=dict(species={1: "Bulbasaur", 4: "Charmander", 25: "Pikachu", 448: "Lucario"},
+                    types={1: (13, 4), 448: (2, 9)}, gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "Poké Ball", 28: "Potion", 114: "Repel"},
+                    moves={1: (1, 40), 33: (1, 40), 57: (12, 90), 89: (5, 100)}),
+    ),
+    # v1.1.6: the same game rebuilt (its title screen says 01.1.6; a GAME MODE / RANDOMIZATION screen in the new game's intro),
+    # still expansion 1.16.3. Its ROM tables moved (the GF header's gSpeciesInfo 0x088213D0, gItemsInfo 0x087C6FAC, gMovesInfo
+    # 0x087FD9E4; the chart and gRegionMapEntries by their contents: the [21][21] run from 0x0847C9A0, Pallet Town's entry
+    # 0x59 at 0x08D4EA9C).
+    "gen3_evolved_v1_1_6": dict(
+        suffix="Gen3Evolved",
+        diff_of="gen3_evolved",
+        diff_name="Gen3EvolvedV1_1_6",
+        label="Pokemon Generation 3 Evolved v1.1.6",
+        sha1="118206eed741488cc99833be235dd5fdc51a9b3d",
+        species_name1=0x088213D0 + 0x108 + 0x2C, species_stride=0x108, species_max=1576,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x087C6FAC + 0x14, items_stride=0x30, items_desc_off=-8,
+        moves_base=0x087FD9E4, moves_stride=0x48, move_bits_off=0x0A,
+        chart=0x0847C9A0, chart_n=21,
+        mapsec_base=0x08D4E7D4, mapsec_name_off=4, mapsec_count=0xDA, mapsec_keep_case=True,
+        checks=dict(species={1: "Bulbasaur", 4: "Charmander", 25: "Pikachu", 94: "Gengar", 448: "Lucario"},
+                    types={1: (13, 4), 448: (2, 9)}, gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "Poké Ball", 28: "Potion", 114: "Repel", 520: "Oran Berry", 582: "TM01"},
+                    moves={1: (1, 40), 33: (1, 40), 57: (12, 90), 89: (5, 100)}),
     ),
     # Team Rocket Edition 2026, Spanish v3.1 (its START menu says V.3.1): v3.0.9's RAM word for word (gPlayerParty's 552
     # literal-pool words and the rest), its ROM tables moved: gSpeciesInfo and the icon palettes +0x4BD8 (its GF header's
@@ -436,6 +603,41 @@ GAMES = {
                     items={1: "Poké Ball", 2: "Super Ball", 28: "Poción", 148: "Perla", 149: "Perla Grande"},
                     moves={1: (1, 40), 33: (1, 40), 44: (18, 60), 52: (11, 40), 57: (12, 90), 89: (5, 100),
                            585: (19, 95)}),
+    ),
+    # Pokemon Emerald Ex v1.0.5 (BPEE, 32 MB): pokeemerald-expansion 1.8.2 (its RHHEXP block: 1524
+    # species, 848 moves, 828 items), gcc, no source. Its RAM and save blocks are a plain build of the 1.8.2 tag's, byte for
+    # byte; its ROM tables moved. Its GF ROM header gives gSpeciesInfo 0x08B2A488, gItemsInfo 0x08629B70 and gMovesInfo
+    # 0x08659FD8; checked against the data and a new game played headless:
+    #  - species: 0xA0-byte entries (offsetof against the tag's headers), National Dex ids: "Bulbasaur" at +0x2C of entry
+    #    1, 45/49/49/45/65/65 at name-0x2C, types name-0x26 (1.8's are VANILLA ids: Grass 12, Poison 3, Fairy 18),
+    #    genderRatio name-0x1A, growthRate name-0x17. The save's party (Torchic, Mudkip, Zigzagoon, Pikachu, Ralts,
+    #    Lucario) reads these names at those ids; 1524 is the egg's (unnamed) entry.
+    #  - items: 0x3C-byte entries, the name inline at +0x14 ("Poke Ball" 1, "Potion" 28, "Mach Bike" 707 = the save's
+    #    bag), the description pointer 8 bytes before it, the pocket at +0x35 (1 Items, 2 Balls, 3 TMs, 4 Berries, 5 Key).
+    #    828 (the header's count) is past the table.
+    #  - moves: 0x2C-byte entries, the name pointer first; +0xA type:5 / category:2 / power:9 (Ember 10 / 40, Surf 11 / 90:
+    #    vanilla type ids again).
+    #  - chart: sTypeEffectivenessTable [19][19] u32 uq4.12 (GetTypeModifier's pool, matched against the tag's build).
+    #  - mapsecs: {x, y, w, h, name ptr} from 0x08B7DE80 (CreateAreaMarkerSprites' pool). It put its own places among
+    #    Hoenn's (FOOTHILL TOWN 0x0F, so Ever Grande and every vanilla section after it are one id later), more past
+    #    TRAINER HILL (DONTO ISLAND 0xD5 .. MUSCLE ISLAND 0xDD), MAPSEC_NONE 0xDE; its cursor grid 0x08B7D20C.
+    "emerald_ex": dict(
+        suffix="EmeraldEx",
+        label="Pokemon Emerald Ex v1.0.5",
+        sha1="aa5e1310d0f0cb192549f61b5b5b43afbd99971f",
+        species_name1=0x08B2A488 + 0xA0 + 0x2C, species_stride=0xA0, species_max=1524,
+        species_types_off=-0x26, species_gender_off=-0x1A, species_growth_off=-0x17,
+        items_base=0x08629B70 + 0x14, items_stride=0x3C, items_name_inline=True, items_desc_off=-8, items_max=828,
+        moves_base=0x08659FD8, moves_stride=0x2C, move_bits_off=0x0A,
+        vanilla_types=True, chart=0x084D735C, chart_n=19,
+        mapsec_base=0x08B7DE80, mapsec_name_off=4,
+        region_map=dict(image="emerald_ex", layout=0x08B7D20C, w=28, h=15, ox=1, oy=2, none=0xDE),
+        checks=dict(species={1: "Bulbasaur", 25: "Pikachu", 255: "Torchic", 258: "Mudkip", 263: "Zigzagoon",
+                             280: "Ralts", 448: "Lucario"},
+                    types={1: (12, 3), 25: (13, 13), 255: (10, 10), 448: (1, 8)},
+                    gender={1: 31, 25: 127}, growth={1: 3, 25: 0},
+                    items={1: "Poké Ball", 2: "Great Ball", 28: "Potion", 520: "Oran Berry", 707: "Mach Bike"},
+                    moves={1: (0, 40), 2: (1, 50), 33: (0, 40), 52: (10, 40), 57: (11, 90), 89: (4, 100), 585: (18, 95)}),
     ),
 }
 
@@ -512,6 +714,55 @@ ONLY = None
 # A game's `same_as`: another build whose generated files this one's must equal (header lines aside); nothing is written.
 SAME_AS = None
 PENDING = {}
+# A game's `diff_of`: another build (sharing its `suffix`) whose generated files this one's are compared with, entry by
+# entry: what changed or was added goes into one overlay file (`<Name>Gen.kt`, `diff_name`) of `base + mapOf(...)` vals,
+# a table that's equal gets none; an entry the other build has and this one dropped stops the run.
+DIFF_OF = None
+
+
+def write_diffs(g):
+    """The overlay of `diff_of` (see DIFF_OF): per generated val, the entries (`    key to value,` lines) that differ."""
+    import re
+    vals = []
+    for path, body in sorted(PENDING.items()):
+        with open(path) as f:
+            old = f.read()
+        def entries(text):
+            out = {}   # val name -> {key: line}
+            cur = None
+            for line in text.split("\n"):
+                m = re.match(r"(?:internal )?val (\w+): Map<Int, (\w+)> = mapOf\($", line)
+                if m:
+                    cur = (m.group(1), m.group(2)); out[cur] = {}
+                    continue
+                if line == ")":
+                    cur = None
+                elif cur is not None:
+                    k = re.match(r"    (\d+) to ", line)
+                    assert k, f"{os.path.basename(path)}: unexpected line {line!r}"
+                    out[cur][int(k.group(1))] = line
+            return out
+        def rest(text):  # everything but the maps' entries: must be equal
+            return re.sub(r"\n    \d+ to [^\n]*", "", text.split(" - do not hand-edit.", 1)[1].split("\n", 1)[1])
+        assert rest(old) == rest(body), f"{os.path.basename(path)} differs from {DIFF_OF}'s outside its maps"
+        a, b = entries(old), entries(body)
+        assert a.keys() == b.keys(), os.path.basename(path)
+        for (val, typ), rows in a.items():
+            new = b[(val, typ)]
+            gone = sorted(set(rows) - set(new))
+            assert not gone, f"{val}: {DIFF_OF} has entries this build dropped: {gone[:10]}"
+            changed = [new[k] for k in sorted(new) if rows.get(k) != new[k]]
+            if changed:
+                vals.append((val, typ, changed))
+            print(f"{val}: {len(changed)} entries differ from {DIFF_OF}'s")
+    sfx = g["diff_name"]
+    path = os.path.join(OUT_DIR, f"{sfx}Gen.kt")
+    with open(path, "w") as f:
+        f.write(header(g, f"What this build's tables have that {DIFF_OF}'s don't (changed or added entries),\n"
+                       f"// over that build's vals; every other table equals {DIFF_OF}'s.\n") + "".join(
+            f"\ninternal val {val}{sfx[len(g['suffix']):] if sfx.startswith(g['suffix']) else sfx}: Map<Int, {typ}> by lazy {{ {val} + mapOf(\n" + "\n".join(rows) + "\n) }\n"
+            for val, typ, rows in vals))
+    print("wrote", os.path.relpath(path))
 
 
 def check_same():
@@ -527,7 +778,7 @@ def write(name, body):
     if ONLY is not None and not any(name.startswith(t) for t in ONLY):
         return
     path = os.path.join(OUT_DIR, name)
-    if SAME_AS is not None:
+    if SAME_AS is not None or DIFF_OF is not None:
         PENDING[path] = body   # the last write of a file counts (check_same, at the end)
         return
     with open(path, "w") as f:
@@ -592,9 +843,10 @@ def main():
     rom = Rom(data)
     if g.get("spanish"):
         CHARS.update(SPANISH_CHARS)
-    global ONLY, SAME_AS
+    global ONLY, SAME_AS, DIFF_OF
     ONLY = g.get("only")
     SAME_AS = g.get("same_as")
+    DIFF_OF = g.get("diff_of")
     sfx = g["suffix"]
     low = sfx[0].lower() + sfx[1:]
 
@@ -653,20 +905,25 @@ def main():
         print(f"{len(names)} species, {len(items)} items, {len(moves)} moves")
         return
     n = g["chart_n"]
+    type_names = VANILLA_TYPE_NAMES if g.get("vanilla_types") else EXPANSION_TYPE_NAMES
     chart = {}
     for atk in range(n):
         for dfn in range(n):
             v = rom.u32(g["chart"] + 4 * (atk * n + dfn))
-            if atk in EXPANSION_TYPE_NAMES and dfn in EXPANSION_TYPE_NAMES and v != 0x1000:
+            mystery = g.get("vanilla_types") and 9 in (atk, dfn)  # ??? has no matchups
+            if atk in type_names and dfn in type_names and not mystery and v != 0x1000:
                 chart[atk * 100 + dfn] = v * 100 // 0x1000
     # chart_checks: a game with its own multipliers (RecordKeepers: 1.5x super effective, 0.25x for the games' immunities).
-    checks = g.get("chart_checks", {1 * 100 + 8: 0, 11 * 100 + 13: 200, 14 * 100 + 5: 0})
+    checks = g.get("chart_checks", {0 * 100 + 7: 0, 10 * 100 + 12: 200, 13 * 100 + 4: 0} if g.get("vanilla_types")
+                   else {1 * 100 + 8: 0, 11 * 100 + 13: 200, 14 * 100 + 5: 0})
     assert all(chart.get(k, 100) == v for k, v in checks.items()), "chart is wrong"
-    write(f"TypeChart{sfx}.kt", header(g, "Newer pokeemerald-expansion type ids (NOT vanilla's):\n"
-          "// 1-9 Normal..Steel, 11-19 Fire..Fairy. The chart is gTypeEffectiveness [n][n] u32 uq4.12;\n"
+    write(f"TypeChart{sfx}.kt", header(g, ("Older pokeemerald-expansion type ids (vanilla's, ??? at 9, Fairy 18).\n"
+          "// The chart is gTypeEffectiveness [n][n] u32 uq4.12;\n" if g.get("vanilla_types") else
+          "Newer pokeemerald-expansion type ids (NOT vanilla's):\n"
+          "// 1-9 Normal..Steel, 11-19 Fire..Fairy. The chart is gTypeEffectiveness [n][n] u32 uq4.12;\n") +
           "// key = atkType*100+defType -> percent, pairs not listed are 100.\n") +
           f"val typeNames{sfx}: Map<Int, String> = mapOf(\n" +
-          "".join(f"    {i} to {kstr(s)},\n" for i, s in sorted(EXPANSION_TYPE_NAMES.items())) + ")\n\n" +
+          "".join(f"    {i} to {kstr(s)},\n" for i, s in sorted(type_names.items())) + ")\n\n" +
           f"val typeEffectiveness{sfx}: Map<Int, Int> = mapOf(\n" +
           "".join(f"    {k} to {v},\n" for k, v in sorted(chart.items())) + ")\n")
 
@@ -683,6 +940,8 @@ def main():
             # mapsec_keep_case: a game whose own names are mixed case (Ceruleum's "Council HQ") keeps them; only its
             # all-caps leftovers (Emerald's / Kanto's) are title-cased.
             mapsecs[i] = s if g.get("mapsec_keep_case") and s != s.upper() else title(s)
+    # A later build's spelling fixes, applied to an earlier build's table so the two agree (`same_as`).
+    mapsecs.update(g.get("mapsec_fixes", {}))
     rm = g.get("region_map")
     if "region_maps" in g:
         # Several region maps, each with its own cursor grid and its own range of mapsec ids (the game's map code
@@ -768,3 +1027,5 @@ if __name__ == "__main__":
     main()
     if SAME_AS is not None:
         check_same()
+    if DIFF_OF is not None:
+        write_diffs(GAMES[sys.argv[1]])

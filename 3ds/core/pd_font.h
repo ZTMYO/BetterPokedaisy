@@ -5,6 +5,11 @@
 
 #include <stdint.h>
 
+// rpcndr.h (Windows) defines small as char; this header uses it as a parameter name.
+#ifdef small
+#undef small
+#endif
+
 #define PD_FONT_HEIGHT 16
 
 struct pd_glyph {
@@ -53,6 +58,15 @@ static inline int pd_lh(int n) {
 static inline int pd_list_row(int n) {
     return pd_font_size_small() && n > 16 ? 16 : n;
 }
+
+// The Japanese, Korean and Chinese letters the menus use (pd_font_cjk_gen.c, gen_font_cjk.py): a table a language in
+// pd_tr.h's order after PT, each sorted by codepoint. The language on screen's is looked in first (kanji and hanzi
+// are the same codepoints drawn differently), then the others.
+struct pd_font_cjk {
+    const struct pd_glyph* glyphs;
+    int count;
+};
+extern const struct pd_font_cjk pd_font_cjk[3];
 
 // The glyph for a codepoint ('?' when the font lacks it).
 const struct pd_glyph* pd_font_glyph(uint32_t codepoint);

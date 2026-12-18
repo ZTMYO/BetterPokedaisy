@@ -17,11 +17,11 @@ PokeDaisy는 Linux에서도 실행돼요. Steam Deck, Linux PC, TrimUI 같은 Li
 
 - **Steam Deck, Linux PC(x86_64), 또는 64비트 ARM Linux 휴대용 게임기.** PC라면 glibc 2.35 이상과 SDL2가 있는 Linux가 필요해요(SteamOS, Ubuntu 22.04 이상, 요즘 데스크톱 대부분에는 둘 다 있어요). 휴대용 게임기라면 glibc 2.33 이상이 필요하고, TrimUI Brick도 여기에 들어가요.
 - **파일을 복사할 방법:** 기기 자체에서 하거나, SD 카드를 컴퓨터에 넣어서 해요.
-- **내 게임.** PokeDaisy에는 게임이 들어 있지 않아요. 내가 가진 카트리지에서 직접 추출한 ROM을 사용하세요: 압축을 푼 `.gba`, `.gb`, `.gbc`, `.nds` 파일이에요.
+- **내 게임.** PokeDaisy에는 게임이 들어 있지 않아요. 내가 가진 카트리지에서 직접 추출한 ROM을 사용하세요: `.gba`, `.gb`, `.gbc`, `.nds` 파일이에요. zip으로 압축된 채로도 괜찮아요.
 
 ## 어떤 파일을 내려받나요
 
-[PokeDaisy 릴리스 페이지](https://github.com/lidor30/pokedaisy/releases)를 열고, Linux 파일이 있는 가장 새로운 릴리스에서 내 기기에 맞는 파일을 내려받아요:
+[PokeDaisy 릴리스 페이지](https://pokedaisy.com/#download-linux)를 열고, Linux 파일이 있는 가장 새로운 릴리스에서 내 기기에 맞는 파일을 내려받아요:
 
 | 내 기기 | 내려받을 파일 |
 | --- | --- |
@@ -83,11 +83,11 @@ PortMaster가 PokeDaisy에 기기의 버튼을 알려 주니까 따로 설정하
 
 ## RetroArch와 다른 프론트엔드
 
-1. `pokedaisy-libretro-x86_64.zip`(PC) 또는 `pokedaisy-libretro-aarch64.zip`(ARM 휴대용 게임기)의 압축을 풀어요. 폴더에는 코어 세 개, 그 라이선스, `SOURCE.txt`가 있어요:
+1. `pokedaisy-libretro-x86_64.zip`(PC) 또는 `pokedaisy-libretro-aarch64.zip`(ARM 휴대용 게임기)의 압축을 풀어요. 폴더에는 코어 세 개, `info` 폴더, 그 라이선스, `SOURCE.txt`가 있어요:
    - `pokedaisy_gba_libretro.so`는 게임보이 어드밴스 게임을 실행해요.
    - `pokedaisy_gbc_libretro.so`는 게임보이와 게임보이 컬러 게임을 실행해요(게임보이 어드밴스 게임도 돼요).
    - `pokedaisy_ds_libretro.so`는 DS 게임을 실행해요.
-2. 코어를 프론트엔드의 코어 폴더에 복사해요. RetroArch에서는 **Settings** > **Directory** > **Cores**에서 그 위치를 볼 수 있어요.
+2. 코어를 프론트엔드의 코어 폴더에 복사해요. RetroArch에서는 **Settings** > **Directory** > **Cores**에서 그 위치를 볼 수 있어요. RetroArch에서는 `info` 안의 파일도 **Settings** > **Directory** > **Core Info**에 나오는 폴더에 복사해 주세요. 그러면 어느 코어가 어느 게임을 실행하는지 알 수 있어요.
 3. PokeDaisy 코어로 게임을 불러와요(DS 코어는 PokeDaisy DS로 나와요).
 
 세이브 데이터, 세이브 스테이트, 빨리 감기는 다른 코어와 똑같이 프론트엔드가 관리해요. 컴패니언 설정은 프론트엔드의 세이브 폴더에 저장돼요: 게임보이와 게임보이 어드밴스 코어는 `pokedaisy/settings.ini`, DS 코어는 `pokedaisy-ds/settings.ini`예요. 코어를 다른 사람에게 줄 때는 라이선스도 함께 주세요.
@@ -98,7 +98,7 @@ PortMaster가 PokeDaisy에 기기의 버튼을 알려 주니까 따로 설정하
 
 ## 세이브 데이터 가져오기
 
-PokeDaisy 프로그램(처음 세 개의 파일)에서는 게임의 세이브 데이터가 `roms` 옆의 `saves` 폴더에 있고, 이름은 ROM 파일 이름 전체에 `.sav`를 붙인 거예요: `FireRed.gba`라면 `saves/FireRed.gba.sav`예요. 다른 에뮬레이터의 세이브 데이터도 그 이름으로 거기 복사하면 돼요. RetroArch의 `.srm`도 마찬가지예요. 먼저 예전 세이브 데이터의 사본을 다른 곳에 남겨 두세요.
+PokeDaisy 프로그램(처음 세 개의 파일)에서는 게임의 세이브 데이터가 `roms` 옆의 `saves` 폴더에 있고, 안드로이드 앱이나 다른 에뮬레이터처럼 이름은 ROM 이름에서 확장자를 뺀 뒤 `.sav`를 붙인 거예요: `FireRed.gba`라면 `saves/FireRed.sav`예요. 다른 에뮬레이터의 세이브 데이터도 그 이름으로 거기 복사하면 돼요. RetroArch의 `.srm`도 마찬가지예요. 예전 버전이 ROM 파일 이름 전체로 만든 세이브 데이터(`saves/FireRed.gba.sav`)도 그대로 쓰이고, 둘 다 있으면 마지막에 저장된 쪽을 써요. 먼저 예전 세이브 데이터의 사본을 다른 곳에 남겨 두세요.
 
 게임이 열리기 전에 PokeDaisy는 세이브 데이터를 `saves/pokedaisy-backups`에 복사하고 최신 사본 10개를 남겨 두니까, 필요하면 예전 사본이 거기 있어요. 다른 에뮬레이터의 세이브 스테이트는 불러올 수 없어요.
 
@@ -112,8 +112,8 @@ RetroArch, NXRedux, 다른 프론트엔드에서는 세이브 데이터가 프�
 
 - **실행할 때 Permission denied가 나와요:** 압축을 풀면서 프로그램의 실행 권한이 사라졌어요. 그 폴더에서 `chmod +x pokedaisy-linux`를 실행하세요.
 - **`GLIBC_2.35`나 `libSDL2`가 들어간 오류가 나와요:** PokeDaisy에 필요한 것보다 Linux가 오래됐거나 SDL2가 설치되지 않았어요. 배포판에서 SDL2를 설치하거나(Ubuntu라면 `sudo apt install libsdl2-2.0-0`), 더 새로운 시스템에서 해 보세요.
-- **게임이 목록에 없어요:** `roms` 안에 바로 있어야 하고(그 안의 폴더에 넣으면 안 돼요), 압축을 푼 상태로, 이름이 `.gba`, `.gb`, `.gbc`, `.nds`로 끝나야 해요.
-- **A와 B가 반대예요:** 메뉴를 열고(START와 SELECT를 함께, 또는 Guide나 Menu 버튼) `A/B BUTTONS`를 `SWAPPED`로 바꾸세요.
+- **게임이 목록에 없어요:** `roms`나 그 안의 폴더에 있어야 하고, 이름이 `.gba`, `.gb`, `.gbc`, `.nds`로 끝나거나 게임이 든 `.zip`이어야 해요. `.7z` 파일은 압축을 풀어야 해요.
+- **A와 B가 반대예요:** 메뉴를 열고(START와 SELECT를 함께, 또는 Guide나 Menu 버튼) `SETTINGS`에서 `A/B BUTTONS`를 `SWAPPED`로 바꾸세요.
 - **세이브 데이터를 안 읽어요:** 세이브 데이터는 `saves` 안에, ROM 파일 이름 전체에 `.sav`를 붙인 이름이어야 해요. 예전 사본은 `saves/pokedaisy-backups`에서 찾아보세요.
 - **컨트롤러가 반응하지 않아요:** SDL이 아직 그 컨트롤러를 몰라요. 그 매핑이 들어 있는 `gamecontrollerdb.txt`를 데이터 폴더(`roms` 옆)에 넣어 주세요.
 
